@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
+  closeRelayerSession,
   ensureRelayerSession,
   openWalletRelayerSession,
 } from '@/features/treasury/relayer-client'
@@ -26,18 +27,21 @@ afterEach(() => {
 })
 
 describe('openWalletRelayerSession', () => {
-  it('signs the challenge the server issued, and sends both back', async () => {
+  it('signs the message the server issued, and sends it back with its MAC', async () => {
+    const message = `example.test wants you to sign in to Smart Treasury with your Stellar account:\n${ADDRESS}`
     fetchMock
-      .mockResolvedValueOnce(json({ challenge: 'sta-auth:G...:1:ab.cd' }))
+      .mockResolvedValueOnce(json({ challenge: message, mac: 'ab12' }))
       .mockResolvedValueOnce(json({ ok: true }))
     const sign = vi.fn(async () => 'c2lnbmF0dXJl')
 
     await openWalletRelayerSession(ADDRESS, sign)
 
-    expect(sign).toHaveBeenCalledWith('sta-auth:G...:1:ab.cd')
+    // Only the text the person is shown is signed; the MAC rides alongside.
+    expect(sign).toHaveBeenCalledWith(message)
     const [, init] = fetchMock.mock.calls[1]
     expect(JSON.parse(init.body)).toEqual({
-      challenge: 'sta-auth:G...:1:ab.cd',
+      challenge: message,
+      mac: 'ab12',
       signedMessage: 'c2lnbmF0dXJl',
     })
   })
@@ -130,5 +134,24 @@ describe('ensureRelayerSession', () => {
     await expect(
       ensureRelayerSession(ADDRESS, async () => 'sig')
     ).rejects.toThrow(/Could not start wallet authentication|x/)
+  })
+})
+
+describe('closeRelayerSession', () => {
+  it('asks the server to clear the session cookie', async () => {
+    fetchMock.mockResolvedValueOnce(json({ ok: true }))
+
+    await closeRelayerSession()
+
+    const [url, init] = fetchMock.mock.calls[0]
+    expect(url).toBe('/api/relayer/session')
+    expect(init).toMatchObject({ method: 'DELETE', credentials: 'same-origin' })
+  })
+
+  it('resolves even when the server cannot be reached', async () => {
+    // Disconnecting the wallet must never wait on, or fail with, sign-out.
+    fetchMock.mockRejectedValueOnce(new Error('offline'))
+
+    await expect(closeRelayerSession()).resolves.toBeUndefined()
   })
 })

@@ -88,8 +88,9 @@ export async function probeRelayerSession(): Promise<RelayerSessionState> {
 }
 
 /**
- * Opens a session as the connected wallet: asks the server for a challenge,
- * has the wallet sign it, and exchanges the pair for the cookie.
+ * Opens a session as the connected wallet: asks the server for a sign-in
+ * message, has the wallet sign it, and exchanges the signature -- with the
+ * message and the server's MAC over it -- for the cookie.
  *
  * `sign` is passed in rather than imported so this module stays transport
  * only -- and so the caller decides which wallet does the signing.
@@ -108,8 +109,9 @@ export async function openWalletRelayerSession(
     const payload = (await challengeResponse.json()) as { error?: string }
     throw new Error(payload.error ?? 'Could not start wallet authentication.')
   }
-  const { challenge } = (await challengeResponse.json()) as {
+  const { challenge, mac } = (await challengeResponse.json()) as {
     challenge: string
+    mac: string
   }
 
   const signedMessage = await sign(challenge)
@@ -118,13 +120,32 @@ export async function openWalletRelayerSession(
     method: 'POST',
     credentials: 'same-origin',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ challenge, signedMessage }),
+    body: JSON.stringify({ challenge, mac, signedMessage }),
   })
   if (!response.ok) {
     const payload = (await response.json().catch(() => null)) as {
       error?: string
     } | null
     throw new Error(payload?.error ?? 'The wallet signature was not accepted.')
+  }
+}
+
+/**
+ * Signs out: asks the server to clear the httpOnly session cookie, which the
+ * console cannot touch itself.
+ *
+ * Never rejects. It runs as the wallet disconnects, and a failure here must
+ * not hold that up; the cookie then simply lives out its eight hours, and
+ * `ensureRelayerSession` still refuses to reuse it for any other address.
+ */
+export async function closeRelayerSession(): Promise<void> {
+  try {
+    await fetch(apiUrl('/api/relayer/session'), {
+      method: 'DELETE',
+      credentials: 'same-origin',
+    })
+  } catch {
+    // See above: best effort.
   }
 }
 

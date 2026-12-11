@@ -9,6 +9,7 @@ import {
 } from 'react'
 import type { ReactNode } from 'react'
 
+import { closeRelayerSession } from '@/features/treasury/relayer-client'
 import {
   connectWallet as connectWalletImpl,
   disconnectWallet as disconnectWalletImpl,
@@ -56,9 +57,14 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     return connected
   }, [])
 
+  // Disconnecting also signs out of the relayer: the session cookie would
+  // otherwise outlive the connection by up to eight hours. Not awaited --
+  // closeRelayerSession never rejects, and the wallet must drop at once
+  // whether or not the server answers.
   const disconnect = useCallback(() => {
     disconnectWalletImpl()
     setWallet(initialWallet)
+    void closeRelayerSession()
   }, [])
 
   // Catches switching accounts in the Freighter extension itself, which

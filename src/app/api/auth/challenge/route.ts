@@ -2,14 +2,23 @@ import { NextResponse } from 'next/server'
 
 import { StrKey } from '@stellar/stellar-sdk'
 
+import { STELLAR_CONFIG } from '@/config'
 import { CHALLENGE_TTL_SECONDS, issueChallenge } from '@/lib/auth/challenge'
+import { readSignInHost } from '@/lib/auth/signInHost'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
 /**
- * Hands out a short-lived string for a wallet to sign, proving it holds the
- * key for the address it claims.
+ * Hands out a short-lived sign-in message for a wallet to sign, proving it
+ * holds the key for the address it claims.
+ *
+ * `challenge` is the text the wallet shows and signs: it names this
+ * deployment's sign-in host (`AUTH_ALLOWED_HOSTS`, never the request's), the
+ * address, and this deployment's network, so the person can check each
+ * against what they see. `mac` is this server's proof it wrote that text;
+ * the console sends both back to `POST /api/relayer/session` and only
+ * `challenge` is signed.
  *
  * Unauthenticated on purpose: it is the first half of authentication, and it
  * gives away nothing. A challenge is worthless without the signature, and it
@@ -22,7 +31,8 @@ export const dynamic = 'force-dynamic'
  */
 export async function POST(request: Request) {
   const secret = process.env.RELAYER_ADMIN_TOKEN
-  if (!secret) {
+  const host = readSignInHost()
+  if (!secret || !host) {
     return NextResponse.json(
       { error: 'Wallet authentication is not configured.' },
       { status: 503 }
@@ -43,8 +53,14 @@ export async function POST(request: Request) {
     )
   }
 
+  const { message, mac } = issueChallenge(secret, {
+    address: body.address,
+    host,
+    networkPassphrase: STELLAR_CONFIG.networkPassphrase,
+  })
   return NextResponse.json({
-    challenge: issueChallenge(secret, body.address),
+    challenge: message,
+    mac,
     expiresInSeconds: CHALLENGE_TTL_SECONDS,
   })
 }
