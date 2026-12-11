@@ -37,6 +37,7 @@ import { isChildExecuted, readScheduledIntent } from 'sta-sdk'
 
 import { relayerJobs } from '../src/lib/db/schema.ts'
 import { reconcileJob } from '../src/lib/relayer/schedule.ts'
+import { storageKeyName } from '../src/lib/storageKey.ts'
 import { requireDatabaseUrl } from './db-shared.mjs'
 
 /** How many `is_child_executed` reads one job may cost before the script
@@ -54,7 +55,8 @@ function intentIdBytes(hex) {
 }
 
 /** A smart account's `IntentRegistry`, read from its own instance storage:
- * the chain, not the registry table, says which registry holds its intents. */
+ * the chain, not the registry table, says which registry holds its intents.
+ * The key is a unit enum variant (a one-symbol vec), hence `storageKeyName`. */
 async function readIntentRegistryId(server, smartAccountId) {
   const key = xdr.LedgerKey.contractData(
     new xdr.LedgerKeyContractData({
@@ -69,7 +71,7 @@ async function readIntentRegistryId(server, smartAccountId) {
   }
   const storage = entries[0].val.contractData().val().instance().storage() ?? []
   for (const item of storage) {
-    if (scValToNative(item.key()) === 'IntentRegistry') {
+    if (storageKeyName(item.key()) === 'IntentRegistry') {
       return scValToNative(item.val())
     }
   }

@@ -1,11 +1,19 @@
 import { Keypair, hash, xdr } from '@stellar/stellar-sdk'
 import { Buffer } from 'buffer'
-import { buildClassicAuthEntry, buildInvocation } from 'sta-sdk'
+import {
+  buildClassicAuthEntry,
+  buildInvocation,
+  buildSmartAccountAuthEntries,
+} from 'sta-sdk'
 import { describe, expect, it } from 'vitest'
 
 import type { WalletSigning } from '@/types'
 
-import { signEnvelope, walletSigningCallback } from './stellarClient'
+import {
+  scopedSigningCallback,
+  signEnvelope,
+  walletSigningCallback,
+} from './stellarClient'
 
 const CONTRACT = 'CB4KZJ3I4XANE6GWPAMXCNXQ34PTQWPXVKFBBMLNKV25GAOXQC7RQUMS'
 
@@ -228,5 +236,83 @@ describe('signEnvelope', () => {
     await expect(signEnvelope(w, 'unsigned-xdr')).rejects.toThrow(
       /did not return a signed transaction envelope/i
     )
+  })
+})
+
+/**
+ * The scoped callback driven by the SDK's real `buildSmartAccountAuthEntries`
+ * -- what it can and cannot see of what the wallet signs.
+ */
+describe('scopedSigningCallback with the SDK Entry B', () => {
+  const keypair = Keypair.random()
+  const OUTSIDE = 'CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC'
+
+  function build(
+    subInvocations: xdr.SorobanAuthorizedInvocation[],
+    seen: xdr.HashIdPreimage[]
+  ) {
+    const wallet = freighterLikeWallet(keypair)
+    const recording: WalletSigning = {
+      ...wallet,
+      async signAuthEntry(preimageXdr, address) {
+        seen.push(xdr.HashIdPreimage.fromXDR(preimageXdr, 'base64'))
+        return wallet.signAuthEntry(preimageXdr, address)
+      },
+    }
+    return buildSmartAccountAuthEntries({
+      smartAccountId: CONTRACT,
+      rootInvocation: buildInvocation({
+        contractId: CONTRACT,
+        functionName: 'execute_transfer_payment',
+        args: [],
+        subInvocations,
+      }),
+      signerAddress: keypair.publicKey(),
+      sign: scopedSigningCallback(recording, new Set([CONTRACT])),
+      networkPassphrase: NETWORK_PASSPHRASE,
+      contextRuleIds: [0, 0],
+      signatureExpirationLedger: 5_000_000,
+    })
+  }
+
+  it('lets the wallet sign Entry B for a tree inside the scope', async () => {
+    const seen: xdr.HashIdPreimage[] = []
+    const [, entryB] = await build(
+      [
+        buildInvocation({
+          contractId: CONTRACT,
+          functionName: 'pay',
+          args: [],
+        }),
+      ],
+      seen
+    )
+
+    expect(seen).toHaveLength(1)
+    expect(
+      entryB.credentials().address().signature().vec()?.length ?? 0
+    ).toBeGreaterThan(0)
+  })
+
+  it('sees only __check_auth(digest), never the tree Entry B commits to', async () => {
+    // Why the tree is checked before the entries are built: an out-of-scope
+    // node in Entry A's tree never reaches the signing callback.
+    const seen: xdr.HashIdPreimage[] = []
+    await build(
+      [
+        buildInvocation({
+          contractId: OUTSIDE,
+          functionName: 'transfer',
+          args: [],
+        }),
+      ],
+      seen
+    )
+
+    const invocation = seen[0].sorobanAuthorization().invocation()
+    expect(invocation.function().contractFn().functionName().toString()).toBe(
+      '__check_auth'
+    )
+    expect(invocation.subInvocations()).toHaveLength(0)
   })
 })

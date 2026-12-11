@@ -2,13 +2,22 @@ import { Address, xdr } from '@stellar/stellar-sdk'
 import type { Operation, Transaction } from '@stellar/stellar-sdk'
 
 /**
- * Guards on what a wallet signature would authorize (review F3), checked on
- * the *assembled* transaction -- after `prepareTransaction`, exactly what
- * the wallet is about to sign. Recording-mode simulation attaches whatever
- * the contracts asked for; a contract that is not the published code can
- * ask for more than the user meant to give (a `SAC.transfer(from = user)`
- * nested inside an innocent-looking setter), and one envelope signature
- * would cover it.
+ * Guards on what a wallet signature would authorize (review F3).
+ * Recording-mode simulation attaches whatever the contracts asked for; a
+ * contract that is not the published code -- or an RPC that lies about the
+ * simulation -- can ask for more than the user meant to give (a
+ * `SAC.transfer(from = user)` nested inside an innocent-looking setter), and
+ * one signature would cover it.
+ *
+ * Two moments are checked. Before anything is signed: the invocation tree a
+ * custom-account write commits to (`assertRootInvocationIs`,
+ * `assertInvocationWithin`), because the wallet's own signature (Entry B)
+ * only covers `smart_account.__check_auth(digest)` and never shows it that
+ * tree -- and a signed entry that reaches the RPC (the next simulation sends
+ * it) can be submitted by the RPC itself. After `prepareTransaction`, on the
+ * assembled transaction the envelope signature is asked for, as defence in
+ * depth (`assertUserAuthWithin`, `assertAccountAuthWithin`,
+ * `assertSourceAccountAuthIsRootOnly`).
  */
 
 type AuthNode =
@@ -40,6 +49,74 @@ function nodesOf(invocation: xdr.SorobanAuthorizedInvocation): AuthNode[] {
     describeFunction(invocation.function()),
     ...invocation.subInvocations().flatMap(nodesOf),
   ]
+}
+
+/**
+ * Every node of an authorization tree that leaves `scope`, as `contract.fn`,
+ * each named once, root first. A contract creation always counts as
+ * outside: no write this guard covers deploys anything (the treasury deploy
+ * goes through `deployAccount.ts`, which does not use these scopes). Empty
+ * when the whole tree stays inside.
+ */
+export function nodesOutsideScope(
+  invocation: xdr.SorobanAuthorizedInvocation,
+  scope: ReadonlySet<string>
+): string[] {
+  const outside = new Set<string>()
+  for (const node of nodesOf(invocation)) {
+    if (node.kind === 'create' || !scope.has(node.contract)) {
+      outside.add(label(node))
+    }
+  }
+  return [...outside]
+}
+
+/**
+ * Refuses an authorization tree that leaves `scope` -- for a tree that is
+ * about to be signed, or committed to. `subject` names what would authorize
+ * it ("this signature", "the treasury's authorization").
+ */
+export function assertInvocationWithin(
+  invocation: xdr.SorobanAuthorizedInvocation,
+  scope: ReadonlySet<string>,
+  subject: string
+): void {
+  const outside = nodesOutsideScope(invocation, scope)
+  if (outside.length > 0) {
+    throw new Error(
+      `Refusing to sign: ${subject} would also authorize ${outside.join(', ')}, outside this treasury.`
+    )
+  }
+}
+
+/**
+ * Refuses a discovered tree whose root is not exactly the call that was
+ * asked for: same contract, same function, same arguments (compared as
+ * XDR). A scope check alone would let an in-scope root with other
+ * arguments through -- `add_signer(attacker)` for `add_signer(colleague)` --
+ * and the signed entries would be valid for that call. The smart account's
+ * entrypoints gate on `current_contract_address().require_auth()`, so the
+ * host records the call exactly as it was made.
+ */
+export function assertRootInvocationIs(
+  invocation: xdr.SorobanAuthorizedInvocation,
+  contractId: string,
+  functionName: string,
+  args: xdr.ScVal[]
+): void {
+  const expected =
+    xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(
+      new xdr.InvokeContractArgs({
+        contractAddress: new Address(contractId).toScAddress(),
+        functionName,
+        args,
+      })
+    )
+  if (invocation.function().toXDR('base64') !== expected.toXDR('base64')) {
+    throw new Error(
+      `Refusing to sign: the treasury was asked to authorize ${label(describeFunction(invocation.function()))}, not the requested call to ${contractId}.${functionName} with these arguments.`
+    )
+  }
 }
 
 function invokeOperations(tx: Transaction): Operation.InvokeHostFunction[] {
@@ -135,21 +212,51 @@ export function assertUserAuthWithin(
   userAddress: string,
   allowedContracts: ReadonlySet<string>
 ): void {
+  const outside = nodesOutsideFor(tx, userAddress, allowedContracts)
+  if (outside.length > 0) {
+    throw new Error(
+      `Refusing to sign: this transaction would also authorize ${outside.join(', ')} on your behalf, outside this treasury.`
+    )
+  }
+}
+
+/**
+ * The same check for the smart account's own authorization (Entry A): every
+ * node of every entry for `accountAddress` must call one of
+ * `allowedContracts`. Entry A is what the wallet's `__check_auth` signature
+ * vouches for, so it must stay inside the treasury as much as the wallet's
+ * own entries. Entries for other addresses are left to their own checks.
+ */
+export function assertAccountAuthWithin(
+  tx: Transaction,
+  accountAddress: string,
+  allowedContracts: ReadonlySet<string>
+): void {
+  const outside = nodesOutsideFor(tx, accountAddress, allowedContracts)
+  if (outside.length > 0) {
+    throw new Error(
+      `Refusing to sign: this transaction would have ${accountAddress} authorize ${outside.join(', ')}, outside this treasury.`
+    )
+  }
+}
+
+/** The out-of-scope nodes of every entry `address` owns in `tx`. */
+function nodesOutsideFor(
+  tx: Transaction,
+  address: string,
+  allowedContracts: ReadonlySet<string>
+): string[] {
   const outside = new Set<string>()
   for (const op of invokeOperations(tx)) {
     for (const entry of op.auth ?? []) {
-      if (entryOwner(entry, op, tx) !== userAddress) continue
-      for (const node of nodesOf(entry.rootInvocation())) {
-        if (node.kind === 'create' || !allowedContracts.has(node.contract)) {
-          outside.add(label(node))
-        }
+      if (entryOwner(entry, op, tx) !== address) continue
+      for (const node of nodesOutsideScope(
+        entry.rootInvocation(),
+        allowedContracts
+      )) {
+        outside.add(node)
       }
     }
   }
-
-  if (outside.size > 0) {
-    throw new Error(
-      `Refusing to sign: this transaction would also authorize ${[...outside].join(', ')} on your behalf, outside this treasury.`
-    )
-  }
+  return [...outside]
 }

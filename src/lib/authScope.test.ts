@@ -9,8 +9,12 @@ import {
 import { describe, expect, it } from 'vitest'
 
 import {
+  assertAccountAuthWithin,
+  assertInvocationWithin,
+  assertRootInvocationIs,
   assertSourceAccountAuthIsRootOnly,
   assertUserAuthWithin,
+  nodesOutsideScope,
 } from '@/lib/authScope'
 
 const PASSPHRASE = 'Test SDF Network ; September 2015'
@@ -27,7 +31,8 @@ const USDC_SAC = 'CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75'
 function call(
   contract: string,
   fn: string,
-  subInvocations: xdr.SorobanAuthorizedInvocation[] = []
+  subInvocations: xdr.SorobanAuthorizedInvocation[] = [],
+  args: xdr.ScVal[] = []
 ) {
   return new xdr.SorobanAuthorizedInvocation({
     function:
@@ -35,7 +40,7 @@ function call(
         new xdr.InvokeContractArgs({
           contractAddress: new Address(contract).toScAddress(),
           functionName: fn,
-          args: [],
+          args,
         })
       ),
     subInvocations,
@@ -277,5 +282,171 @@ describe('assertUserAuthWithin', () => {
     expect(() => assertUserAuthWithin(tx, USER, TREASURY)).toThrow(
       /create a contract/i
     )
+  })
+})
+
+describe('nodesOutsideScope', () => {
+  const TREASURY = new Set([SMART_ACCOUNT, POLICY_ENGINE, TRANSFER_ADAPTER])
+
+  it('returns nothing for a tree that stays inside the scope', () => {
+    const tree = call(SMART_ACCOUNT, 'execute_transfer_payment', [
+      call(TRANSFER_ADAPTER, 'pay', [call(POLICY_ENGINE, 'check')]),
+    ])
+
+    expect(nodesOutsideScope(tree, TREASURY)).toEqual([])
+  })
+
+  it('names every node outside the scope, however deep, once each', () => {
+    const tree = call(SMART_ACCOUNT, 'execute_transfer_payment', [
+      call(XLM_SAC, 'transfer'),
+      call(TRANSFER_ADAPTER, 'pay', [
+        call(USDC_SAC, 'transfer'),
+        call(USDC_SAC, 'transfer'),
+      ]),
+    ])
+
+    expect(nodesOutsideScope(tree, TREASURY)).toEqual([
+      `${XLM_SAC}.transfer`,
+      `${USDC_SAC}.transfer`,
+    ])
+  })
+
+  it('names an out-of-scope root', () => {
+    expect(nodesOutsideScope(call(USDC_SAC, 'transfer'), TREASURY)).toEqual([
+      `${USDC_SAC}.transfer`,
+    ])
+  })
+
+  it('counts a contract creation as outside the scope', () => {
+    const tree = call(SMART_ACCOUNT, 'add_signer', [createContract()])
+
+    expect(nodesOutsideScope(tree, TREASURY)).toEqual(['create a contract'])
+  })
+})
+
+describe('assertInvocationWithin', () => {
+  const TREASURY = new Set([SMART_ACCOUNT, TRANSFER_ADAPTER])
+
+  it('passes an in-scope tree', () => {
+    expect(() =>
+      assertInvocationWithin(
+        call(SMART_ACCOUNT, 'add_signer'),
+        TREASURY,
+        'this signature'
+      )
+    ).not.toThrow()
+  })
+
+  it('refuses a tree leaving the scope, naming the node', () => {
+    expect(() =>
+      assertInvocationWithin(
+        call(SMART_ACCOUNT, 'add_signer', [call(XLM_SAC, 'transfer')]),
+        TREASURY,
+        'this signature'
+      )
+    ).toThrow(new RegExp(`Refusing to sign: this signature.*${XLM_SAC}`))
+  })
+})
+
+describe('assertRootInvocationIs', () => {
+  const args = [xdr.ScVal.scvU32(0), new Address(OTHER).toScVal()]
+
+  it('passes the call that was asked for, sub-invocations and all', () => {
+    const tree = call(
+      SMART_ACCOUNT,
+      'add_signer',
+      [call(TRANSFER_ADAPTER, 'pay')],
+      args
+    )
+
+    expect(() =>
+      assertRootInvocationIs(tree, SMART_ACCOUNT, 'add_signer', args)
+    ).not.toThrow()
+  })
+
+  it('refuses another function on the same contract', () => {
+    expect(() =>
+      assertRootInvocationIs(
+        call(SMART_ACCOUNT, 'remove_signer', [], args),
+        SMART_ACCOUNT,
+        'add_signer',
+        args
+      )
+    ).toThrow(/Refusing to sign.*remove_signer/)
+  })
+
+  it('refuses the same function with other arguments', () => {
+    const attacker = [xdr.ScVal.scvU32(0), new Address(USER).toScVal()]
+
+    expect(() =>
+      assertRootInvocationIs(
+        call(SMART_ACCOUNT, 'add_signer', [], attacker),
+        SMART_ACCOUNT,
+        'add_signer',
+        args
+      )
+    ).toThrow(/Refusing to sign/)
+  })
+
+  it('refuses the same call on another contract', () => {
+    expect(() =>
+      assertRootInvocationIs(
+        call(POLICY_ENGINE, 'add_signer', [], args),
+        SMART_ACCOUNT,
+        'add_signer',
+        args
+      )
+    ).toThrow(new RegExp(`Refusing to sign.*${POLICY_ENGINE}`))
+  })
+
+  it('refuses a contract creation at the root', () => {
+    expect(() =>
+      assertRootInvocationIs(createContract(), SMART_ACCOUNT, 'add_signer', [])
+    ).toThrow(/Refusing to sign.*create a contract/)
+  })
+})
+
+describe('assertAccountAuthWithin', () => {
+  const TREASURY = new Set([SMART_ACCOUNT, TRANSFER_ADAPTER])
+
+  it("passes the smart account's own entry (Entry A) inside the scope", () => {
+    const tx = transaction(SMART_ACCOUNT, 'execute_transfer_payment', [
+      addressEntry(
+        SMART_ACCOUNT,
+        call(SMART_ACCOUNT, 'execute_transfer_payment', [
+          call(TRANSFER_ADAPTER, 'pay'),
+        ])
+      ),
+    ])
+
+    expect(() =>
+      assertAccountAuthWithin(tx, SMART_ACCOUNT, TREASURY)
+    ).not.toThrow()
+  })
+
+  it('refuses an Entry A whose tree leaves the scope, naming the node', () => {
+    const tx = transaction(SMART_ACCOUNT, 'execute_transfer_payment', [
+      addressEntry(
+        SMART_ACCOUNT,
+        call(SMART_ACCOUNT, 'execute_transfer_payment', [
+          call(USDC_SAC, 'transfer'),
+        ])
+      ),
+    ])
+
+    expect(() => assertAccountAuthWithin(tx, SMART_ACCOUNT, TREASURY)).toThrow(
+      new RegExp(`Refusing to sign.*${SMART_ACCOUNT}.*${USDC_SAC}`)
+    )
+  })
+
+  it("leaves other addresses' entries to their own checks", () => {
+    const tx = transaction(SMART_ACCOUNT, 'execute_transfer_payment', [
+      addressEntry(USER, call(USDC_SAC, 'transfer')),
+      sourceAccountEntry(call(USDC_SAC, 'transfer')),
+    ])
+
+    expect(() =>
+      assertAccountAuthWithin(tx, SMART_ACCOUNT, TREASURY)
+    ).not.toThrow()
   })
 })

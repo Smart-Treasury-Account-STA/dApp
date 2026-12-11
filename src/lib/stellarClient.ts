@@ -14,6 +14,7 @@ import { Buffer } from 'buffer'
 import {
   addressScVal,
   buildSmartAccountAuthEntries,
+  bytesN32ScVal,
   countAuthContexts,
   discoverSmartAccountInvocation,
   encodeScheduledIntent,
@@ -22,10 +23,6 @@ import {
   inclusionFee,
   isGuardian,
   isNonceUsed,
-  prepareCancelScheduledPayment,
-  prepareScheduledPayment,
-  prepareSplitPayment,
-  prepareTransferPayment,
   readAccountStatus,
   readContextRule as readContextRuleOnChain,
   readContextRulesCount,
@@ -40,7 +37,6 @@ import {
 import type {
   AccountStatus,
   PolicyCheck,
-  PrepareOptions,
   ScheduledIntentArgs,
   SplitPaymentArgs,
   TransferPaymentArgs,
@@ -57,6 +53,9 @@ import type { AssetHolding } from '@/lib/assetHolding'
 import { assetRuleLedgerKey, decodeAssetRule } from '@/lib/assetRule'
 import type { AssetRule } from '@/lib/assetRule'
 import {
+  assertAccountAuthWithin,
+  assertInvocationWithin,
+  assertRootInvocationIs,
   assertSourceAccountAuthIsRootOnly,
   assertUserAuthWithin,
 } from '@/lib/authScope'
@@ -241,6 +240,39 @@ export function walletSigningCallback(wallet: WalletSigning): SigningCallback {
 }
 
 /**
+ * `walletSigningCallback`, refusing -- before the wallet is asked anything
+ * -- a preimage that is not a Soroban authorization or whose invocation
+ * tree leaves `scope` (`authScope.nodesOutsideScope`).
+ *
+ * What it can see: the SDK's Entry B preimage carries only
+ * `smart_account.__check_auth(digest)`, the digest committing to the tree
+ * the treasury authorizes (Entry A) without showing it. That tree is checked
+ * before the auth entries are built (`prepareSmartAccountWrite`); this
+ * callback is the last line for anything handed to the wallet directly.
+ */
+export function scopedSigningCallback(
+  wallet: WalletSigning,
+  scope: ReadonlySet<string>
+): SigningCallback {
+  const sign = walletSigningCallback(wallet)
+  return async (preimage, payload) => {
+    if (
+      preimage.switch() !== xdr.EnvelopeType.envelopeTypeSorobanAuthorization()
+    ) {
+      throw new Error(
+        `Refusing to sign: the wallet was asked to sign a ${preimage.switch().name} preimage, not a Soroban authorization.`
+      )
+    }
+    assertInvocationWithin(
+      preimage.sorobanAuthorization().invocation(),
+      scope,
+      'this signature'
+    )
+    return sign(preimage, payload)
+  }
+}
+
+/**
  * Signs a transaction envelope with the fee-paying/source account and
  * verifies the wallet actually signed with the expected key -- the
  * envelope-signature counterpart to signDelegatedAuthEntry's own check
@@ -404,9 +436,10 @@ async function selectRuleForWallet(
 }
 
 /**
- * The contracts a custom-account write may ask the wallet to authorize
- * anything on: the treasury's six, plus whatever asset the payment moves.
- * `authScope.assertUserAuthWithin` refuses the rest (review F3).
+ * The contracts a custom-account write may have the treasury or the wallet
+ * authorize anything on: the treasury's six, plus whatever asset the payment
+ * moves. Checked on the discovered tree before anything is signed, and on
+ * the prepared transaction after (`prepareSmartAccountWrite`, review F3).
  */
 function treasuryAuthScope(
   contracts: ContractSet,
@@ -424,56 +457,80 @@ function treasuryAuthScope(
 }
 
 /**
- * Signs and submits any `smart_account` entrypoint the wallet authorizes
- * as a delegated signer -- the generic path for signer, rule and guardian
- * writes, which the SDK has no dedicated `prepare*` for. Built from the
- * SDK's primitives: recording-mode discovery of the tree the treasury has
- * to authorize, one context rule id per node, Entry A + Entry B.
+ * Builds and prepares one `smart_account` call the wallet authorizes as a
+ * delegated signer: recording-mode discovery of the tree the treasury has to
+ * authorize, one context rule id per node, Entry A + Entry B, the market
+ * fee -- what the SDK's `prepareSmartAccountCall` does, with the scope
+ * checks in between.
+ *
+ * Why not the SDK's `prepare*`: the wallet's signature (Entry B) covers only
+ * `__check_auth(digest)`, the digest committing to the discovered tree, so
+ * the tree has to be checked before the wallet signs -- and the SDK
+ * discovers and signs in one call with no hook between. Discovering here
+ * first and then calling `prepare*` would not help: it discovers again, and
+ * an RPC that lies can answer the two simulations differently. So there is
+ * one discovery, its root is pinned to the call asked for, its whole tree
+ * must stay inside `scope`, and that same object is what gets signed. Those
+ * two checks run before any signature exists -- they have to: once Entry B
+ * is signed, `prepareTransaction` sends it to the RPC, which could submit it
+ * itself until `signatureExpirationLedger`.
+ *
+ * The prepared transaction is checked again (Entry A and the wallet's own
+ * entries) before the envelope is signed. That is defence in depth: by then
+ * Entry B is signed, so it can only stop this dApp's own submission.
  */
-export async function signAndSubmitContractInvocation({
+async function prepareSmartAccountWrite({
   args,
   functionName,
-  sourceAddress,
+  feeSourceAddress,
   wallet,
-  contracts = STELLAR_CONFIG.contracts,
+  contracts,
+  contextRuleId,
+  latestLedger,
+  scope,
 }: {
   args: xdr.ScVal[]
   functionName: string
-  sourceAddress: string
+  feeSourceAddress: string
   wallet: WalletSigning
-  contracts?: ContractSet
-}): Promise<TransactionReceipt> {
-  const net = toNetworkConfig(contracts)
+  contracts: ContractSet
+  contextRuleId: number
+  latestLedger: number
+  scope: ReadonlySet<string>
+}): Promise<Transaction> {
   const server = getServer()
-  const latestLedger = await server.getLatestLedger()
-  const signatureExpirationLedger = latestLedger.sequence + 100
-  const matchedRule = await selectRuleForWallet(
-    sourceAddress,
-    wallet,
-    contracts,
-    latestLedger.sequence
-  )
-
   const rootInvocation = await discoverSmartAccountInvocation(
-    net,
-    sourceAddress,
+    toNetworkConfig(contracts),
+    feeSourceAddress,
     functionName,
     args
   )
+  assertRootInvocationIs(
+    rootInvocation,
+    contracts.smartAccount,
+    functionName,
+    args
+  )
+  assertInvocationWithin(
+    rootInvocation,
+    scope,
+    "the treasury's authorization for this call"
+  )
+
   const [entryA, entryB] = await buildSmartAccountAuthEntries({
     smartAccountId: contracts.smartAccount,
     rootInvocation,
     signerAddress: wallet.address,
-    sign: walletSigningCallback(wallet),
+    sign: scopedSigningCallback(wallet, scope),
     networkPassphrase: STELLAR_CONFIG.networkPassphrase,
     contextRuleIds: resolveContextRuleIds(
-      [matchedRule.id],
+      [contextRuleId],
       countAuthContexts(rootInvocation)
     ),
-    signatureExpirationLedger,
+    signatureExpirationLedger: latestLedger + 100,
   })
 
-  const source = await server.getAccount(sourceAddress)
+  const source = await server.getAccount(feeSourceAddress)
   const tx = new TransactionBuilder(source, {
     fee: await inclusionFee(server),
     networkPassphrase: STELLAR_CONFIG.networkPassphrase,
@@ -488,45 +545,54 @@ export async function signAndSubmitContractInvocation({
     .build()
 
   const prepared = await server.prepareTransaction(tx)
-  assertUserAuthWithin(prepared, wallet.address, treasuryAuthScope(contracts))
-  const signedTxXdr = await signEnvelope(wallet, prepared.toXDR())
-
-  return submitSignedTransaction(
-    new Transaction(signedTxXdr, STELLAR_CONFIG.networkPassphrase)
-  )
+  assertAccountAuthWithin(prepared, contracts.smartAccount, scope)
+  assertUserAuthWithin(prepared, wallet.address, scope)
+  return prepared
 }
 
 /**
- * Runs one of the SDK's `prepare*` payment helpers as the connected wallet
- * and submits what it prepared: the wallet is the fee payer, the delegated
- * signer, and -- through `walletSigningCallback` -- Entry B's signer. The
- * SDK does discovery, the AuthPayload and the market fee; the wallet then
- * signs the envelope, which the SDK's own `signAndSubmit` cannot do.
+ * Signs and submits any `smart_account` entrypoint the wallet authorizes
+ * as a delegated signer -- signer, rule and guardian writes, and the four
+ * payment flows (with the asset they move in `paymentAssets`, the only
+ * contract outside the treasury's six their tree may reach). The wallet is
+ * the fee payer, the delegated signer and Entry B's signer; it then signs
+ * the envelope, which the SDK's own `signAndSubmit` cannot do.
  */
-async function submitPreparedByWallet(
-  wallet: WalletSigning,
-  contracts: ContractSet,
-  prepare: (opts: PrepareOptions) => Promise<Transaction>,
-  paymentAssets: string[] = []
-): Promise<TransactionReceipt> {
+export async function signAndSubmitContractInvocation({
+  args,
+  functionName,
+  sourceAddress,
+  wallet,
+  contracts = STELLAR_CONFIG.contracts,
+  paymentAssets = [],
+}: {
+  args: xdr.ScVal[]
+  functionName: string
+  sourceAddress: string
+  wallet: WalletSigning
+  contracts?: ContractSet
+  paymentAssets?: string[]
+}): Promise<TransactionReceipt> {
+  const latestLedger = (await getServer().getLatestLedger()).sequence
   const matchedRule = await selectRuleForWallet(
-    wallet.address,
+    sourceAddress,
     wallet,
-    contracts
+    contracts,
+    latestLedger
   )
-  const prepared = await prepare({
-    net: toNetworkConfig(contracts),
-    feeSourceAddress: wallet.address,
-    signerAddress: wallet.address,
-    sign: walletSigningCallback(wallet),
-    contextRuleIds: [matchedRule.id],
+
+  const prepared = await prepareSmartAccountWrite({
+    args,
+    functionName,
+    feeSourceAddress: sourceAddress,
+    wallet,
+    contracts,
+    contextRuleId: matchedRule.id,
+    latestLedger,
+    scope: treasuryAuthScope(contracts, paymentAssets),
   })
-  assertUserAuthWithin(
-    prepared,
-    wallet.address,
-    treasuryAuthScope(contracts, paymentAssets)
-  )
   const signedTxXdr = await signEnvelope(wallet, prepared.toXDR())
+
   return submitSignedTransaction(
     new Transaction(signedTxXdr, STELLAR_CONFIG.networkPassphrase)
   )
@@ -876,12 +942,14 @@ export async function approveAndSubmitTransfer(
     throw new Error('Nonce has already been used.')
   }
 
-  return submitPreparedByWallet(
+  return signAndSubmitContractInvocation({
+    functionName: 'execute_transfer_payment',
+    args: encodeTransferArgs(transferPaymentArgs(draft)),
+    sourceAddress: wallet.address,
     wallet,
     contracts,
-    (opts) => prepareTransferPayment(opts, transferPaymentArgs(draft)),
-    [draft.asset]
-  )
+    paymentAssets: [draft.asset],
+  })
 }
 
 /**
@@ -921,13 +989,14 @@ export async function approveAndSubmitSchedule(
     throw new ScheduledIntentExistsError(draft.intentId)
   }
 
-  return submitPreparedByWallet(
+  return signAndSubmitContractInvocation({
+    functionName: 'create_scheduled_payment',
+    args: [encodeScheduledIntent(scheduledIntentArgs(draft, contracts))],
+    sourceAddress: wallet.address,
     wallet,
     contracts,
-    (opts) =>
-      prepareScheduledPayment(opts, scheduledIntentArgs(draft, contracts)),
-    [draft.asset]
-  )
+    paymentAssets: [draft.asset],
+  })
 }
 
 export async function approveAndSubmitSplit(
@@ -949,12 +1018,14 @@ export async function approveAndSubmitSplit(
     throw new Error('Nonce has already been used.')
   }
 
-  return submitPreparedByWallet(
+  return signAndSubmitContractInvocation({
+    functionName: 'execute_split_payment',
+    args: encodeSplitArgs(splitPaymentArgs(draft)),
+    sourceAddress: wallet.address,
     wallet,
     contracts,
-    (opts) => prepareSplitPayment(opts, splitPaymentArgs(draft)),
-    [draft.asset]
-  )
+    paymentAssets: [draft.asset],
+  })
 }
 
 export async function approveAndSubmitCancelSchedule(
@@ -974,9 +1045,13 @@ export async function approveAndSubmitCancelSchedule(
     throw new Error('No scheduled intent exists on-chain for this ID.')
   }
 
-  return submitPreparedByWallet(wallet, contracts, (opts) =>
-    prepareCancelScheduledPayment(opts, intentIdBytes(intentId))
-  )
+  return signAndSubmitContractInvocation({
+    functionName: 'cancel_scheduled_payment',
+    args: [bytesN32ScVal(intentIdBytes(intentId))],
+    sourceAddress: wallet.address,
+    wallet,
+    contracts,
+  })
 }
 
 export async function getLatestLedger() {
