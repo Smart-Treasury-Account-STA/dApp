@@ -20,6 +20,10 @@ function rule(
     contextType: 'Default',
     signerCount: signerAddresses.length,
     signerAddresses,
+    signers: signerAddresses.map((address) => ({
+      kind: 'delegated' as const,
+      address,
+    })),
     policyCount: 0,
   }
 }
@@ -43,6 +47,16 @@ describe('selectRuleForSigner', () => {
 
   it('returns null when the account carries no rules', () => {
     expect(selectRuleForSigner([], DEV)).toBeNull()
+  })
+
+  it('skips an expired rule, even as the fallback', () => {
+    const rules = [
+      { ...rule(0, 'old-root', [DEPLOYER]), validUntil: 99 },
+      rule(1, 'root', [DEPLOYER]),
+    ]
+
+    expect(selectRuleForSigner(rules, DEPLOYER, 100)?.id).toBe(1)
+    expect(selectRuleForSigner(rules, 'GUNKNOWN', 100)?.id).toBe(1)
   })
 
   it('prefers a matching rule even when it is not first', () => {
@@ -101,6 +115,17 @@ describe('buildTransferAuthPlan', () => {
     expect(plan.contextRuleIds).toEqual([1])
     expect(plan.requiredDelegatedSigners).toEqual([DEV])
     expect(plan.steps[1].state).toBe('active')
+  })
+
+  it('does not plan against a rule past its valid_until ledger', () => {
+    const rules = [
+      { ...rule(0, 'expired-dev', [DEV]), validUntil: 99 },
+      ...liveRules,
+    ]
+
+    const plan = buildTransferAuthPlan(draft, wallet(DEV), rules, 100)
+
+    expect(plan.contextRuleIds).toEqual([1])
   })
 
   it('blocks the signer step when the wallet is in no rule', () => {

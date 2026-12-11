@@ -1,10 +1,48 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
   describeSimulationFailure,
   explainContractError,
   explainSmartAccountError,
+  makeNonce,
 } from './format'
+
+describe('makeNonce', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it("draws from the platform CSPRNG with sta-sdk's layout: 30 high bits, 32 low bits", () => {
+    // sta-sdk's randomNonce (auth.ts): high = words[0] & 0x3fffffff,
+    // low = words[1]. All-ones words pin both masks and the shift.
+    vi.spyOn(globalThis.crypto, 'getRandomValues').mockImplementation(
+      (array) => {
+        ;(array as Uint32Array).fill(0xffff_ffff)
+        return array
+      }
+    )
+
+    expect(makeNonce()).toBe(((0x3fff_ffffn << 32n) | 0xffff_ffffn).toString())
+  })
+
+  it('never uses Math.random', () => {
+    const random = vi.spyOn(Math, 'random')
+
+    makeNonce()
+
+    expect(random).not.toHaveBeenCalled()
+  })
+
+  it('gives 1,000 distinct nonces, each a non-negative 62-bit integer', () => {
+    const nonces = Array.from({ length: 1_000 }, () => makeNonce())
+
+    expect(new Set(nonces).size).toBe(1_000)
+    for (const nonce of nonces) {
+      const value = BigInt(nonce)
+      expect(value >= 0n && value < 1n << 62n).toBe(true)
+    }
+  })
+})
 
 describe('describeSimulationFailure', () => {
   it('attributes a contract error code to the contract, with its meaning', () => {

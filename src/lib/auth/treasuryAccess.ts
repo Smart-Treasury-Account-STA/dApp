@@ -1,7 +1,8 @@
 import { STELLAR_CONFIG } from '@/config'
 import type { ContractSet } from '@/lib/env'
-import { loadContextRules } from '@/lib/stellarClient'
+import { getLatestLedger, loadContextRules } from '@/lib/stellarClient'
 import { resolveTreasuryContracts } from '@/lib/treasuryRegistry/resolveContracts'
+import { isRuleLive } from '@/lib/treasurySecurity'
 
 /**
  * The addresses allowed to queue relayer work for a treasury.
@@ -24,6 +25,11 @@ import { resolveTreasuryContracts } from '@/lib/treasuryRegistry/resolveContract
  * a rule carrying one may still reject there. And an expired rule is dropped,
  * but nothing re-reads the set mid-request.
  *
+ * Expiry is a ledger sequence (`valid_until`), compared with
+ * `currentLedger`. When the caller passes none, the latest ledger is read
+ * from the network -- but only if some rule actually carries an expiry, so
+ * the common case (no rule expires) costs no extra RPC call.
+ *
  * Being permissive costs nothing real. This route creates no authority: it
  * re-reads an intent the chain already accepted and tells the relayer to
  * watch it. The approval that moves money happened at
@@ -31,7 +37,7 @@ import { resolveTreasuryContracts } from '@/lib/treasuryRegistry/resolveContract
  */
 export async function loadTreasurySigners(
   contracts: ContractSet,
-  now = Math.floor(Date.now() / 1000)
+  currentLedger?: number
 ): Promise<Set<string>> {
   const rules = await loadContextRules(
     // Any account the network knows works: the source only has to exist so a
@@ -40,9 +46,15 @@ export async function loadTreasurySigners(
     contracts
   )
 
+  const ledger =
+    currentLedger ??
+    (rules.some((rule) => rule.validUntil !== undefined)
+      ? await getLatestLedger()
+      : undefined)
+
   const authorized = new Set<string>()
   for (const rule of rules) {
-    if (rule.validUntil !== undefined && rule.validUntil < now) continue
+    if (ledger !== undefined && !isRuleLive(rule, ledger)) continue
     if (!coversSmartAccountCall(rule.contextType, contracts.smartAccount)) {
       continue
     }

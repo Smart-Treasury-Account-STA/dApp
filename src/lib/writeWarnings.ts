@@ -14,6 +14,9 @@ export type WarningContext = {
   targetRule?: ContextRule
   /** Every rule the treasury currently has, for the weakest-rule check. */
   allRules?: ContextRule[]
+  /** The latest ledger, so a rule past its `valid_until` is not counted as
+   * a way to sign. Unknown means no rule is treated as expired. */
+  currentLedger?: number
 }
 
 /**
@@ -88,10 +91,10 @@ export function collectWriteWarnings(
   if (operation.functionName === 'add_signer' && context.targetRule) {
     const { policyCount, signerCount } = context.targetRule
     // signerCount is the contract-enforced count, unlike signerAddresses
-    // (a best-effort regex scrape that can silently miss non-`G` signers,
-    // e.g. Signer::Delegated(C...)) -- see treasurySecurity.ts. Using it
-    // here means this check never fails open just because the display-only
-    // address list came back empty.
+    // (Delegated addresses only, so a rule of External signers has none,
+    // and a signer the console cannot decode is left out). Using it here
+    // means this check never fails open just because the address list came
+    // back empty.
     if (policyCount === 0 && signerCount >= 1) {
       warnings.push({
         // "block", not "warn": `smartAccountAuthPayload` signs exactly one
@@ -144,7 +147,11 @@ export function collectWriteWarnings(
   // the same way, and simulation cannot check authorization, so without this
   // the operator learns the answer from an on-chain rejection after signing.
   if (operation.strategy === 'custom-account' && context.allRules) {
-    const path = findAuthorizingPath(context.allRules, context.connectedAddress)
+    const path = findAuthorizingPath(
+      context.allRules,
+      context.connectedAddress,
+      context.currentLedger
+    )
 
     if (path.rules.length > 0 && path.soleSignerRule === null) {
       const many = path.rules.length > 1

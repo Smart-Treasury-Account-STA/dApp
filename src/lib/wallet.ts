@@ -1,4 +1,9 @@
 import { STELLAR_CONFIG } from '@/config'
+import {
+  classifyWalletNetwork,
+  walletNetworkMismatchMessage,
+} from '@/lib/walletNetwork'
+import type { WalletNetworkStatus } from '@/lib/walletNetwork'
 import type { WalletState } from '@/types'
 
 type WalletOption = {
@@ -24,6 +29,10 @@ type WalletKit = {
   getAddress: (params?: {
     skipRequestAccess?: boolean
   }) => Promise<WalletAddressResult>
+  /** The network the selected wallet is on. In kit 1.9.5, xBull, Albedo,
+   * Lobstr, Rabet and Hana throw here; Freighter and Klever forward the
+   * request to their extension. */
+  getNetwork?: () => Promise<{ network: string; networkPassphrase: string }>
   signAuthEntry?: (
     preimageXdr: string,
     options: { address: string; networkPassphrase: string }
@@ -214,6 +223,57 @@ export async function getConnectedAddress(): Promise<string | null> {
   }
 }
 
+/** How long `readWalletNetwork` waits for an answer. Freighter's request to
+ * its extension has no timeout of its own, and signing waits on this. */
+const WALLET_NETWORK_TIMEOUT_MS = 1_500
+
+/**
+ * The connected wallet's network against the configured one. `unknown` when
+ * nothing is connected, the wallet has no `getNetwork`, it throws (five of
+ * the seven kit modules do, xBull with a plain object), it does not answer
+ * within `WALLET_NETWORK_TIMEOUT_MS`, or it answers without a passphrase.
+ */
+export async function readWalletNetwork(): Promise<WalletNetworkStatus> {
+  const kit = kitHandle?.kit
+  if (!kit || typeof kit.getNetwork !== 'function') return { kind: 'unknown' }
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timedOut = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => resolve(undefined), WALLET_NETWORK_TIMEOUT_MS)
+  })
+  let reported: unknown
+  try {
+    reported = await Promise.race([kit.getNetwork(), timedOut])
+  } catch {
+    return { kind: 'unknown' }
+  } finally {
+    clearTimeout(timer)
+  }
+  return classifyWalletNetwork(reported, STELLAR_CONFIG.networkPassphrase)
+}
+
+/**
+ * Refuses to sign when the wallet *reports* a network other than the one
+ * this deployment signs for: the spec's guard against mainnet actions taken
+ * on a testnet wallet (tranche-3 spec, §3.1.1 and §6). A wallet that cannot
+ * report its network proceeds: its signature is still bound to the
+ * configured passphrase, so a mismatch fails on the network rather than
+ * signing for the wrong one.
+ *
+ * Called before every signature: `signTransaction`, `signAuthEntry` and
+ * `signMessage`.
+ */
+export async function assertWalletNetwork(): Promise<void> {
+  const status = await readWalletNetwork()
+  if (status.kind === 'mismatch') {
+    throw new Error(
+      walletNetworkMismatchMessage(
+        status.walletPassphrase,
+        STELLAR_CONFIG.networkPassphrase
+      )
+    )
+  }
+}
+
 export async function signAuthEntry(preimageXdr: string, address: string) {
   if (!kitHandle?.kit) {
     throw new Error('No wallet is connected.')
@@ -221,6 +281,7 @@ export async function signAuthEntry(preimageXdr: string, address: string) {
   if (typeof kitHandle.kit.signAuthEntry !== 'function') {
     throw new Error('Connected wallet does not expose signAuthEntry.')
   }
+  await assertWalletNetwork()
 
   const result = await kitHandle.kit.signAuthEntry(preimageXdr, {
     address,
@@ -256,6 +317,7 @@ export async function signMessage(message: string, address: string) {
       'This wallet cannot sign messages. Connect a wallet that supports message signing to continue.'
     )
   }
+  await assertWalletNetwork()
 
   const result = await kitHandle.kit.signMessage(message, {
     address,
@@ -289,6 +351,7 @@ export async function signTransaction(transactionXdr: string, address: string) {
   if (typeof kitHandle.kit.signTransaction !== 'function') {
     throw new Error('Connected wallet does not expose signTransaction.')
   }
+  await assertWalletNetwork()
 
   const result = await kitHandle.kit.signTransaction(transactionXdr, {
     address,

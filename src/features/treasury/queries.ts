@@ -1,5 +1,6 @@
 'use client'
 
+import { StrKey } from '@stellar/stellar-sdk'
 import { useQuery } from '@tanstack/react-query'
 
 import { STELLAR_CONFIG } from '@/config'
@@ -8,10 +9,13 @@ import {
   fetchMyTreasuries,
   fetchTreasury,
 } from '@/features/treasury/treasuryRegistryClient'
+import { resolveAssetUnit } from '@/lib/amount'
 import type { ContractSet } from '@/lib/env'
 import { relayerJobsPollInterval } from '@/lib/relayer/jobStatus'
 import {
+  loadAssetDecimals,
   loadAssetHolding,
+  loadAssetSymbol,
   loadContextRules,
   loadOwner,
   loadScheduledIntents,
@@ -32,6 +36,13 @@ export const treasuryKeys = {
     ['treasury', 'authority', address, smartAccountId] as const,
   assetHolding: (address: string, holder: string, assetContractId: string) =>
     ['treasury', 'assetHolding', address, holder, assetContractId] as const,
+  // Outside the 'treasury' prefix on purpose: a token's unit is the same for
+  // every wallet and treasury, and the writes' blanket invalidation of
+  // ['treasury'] must not refetch it.
+  assetDecimals: (assetContractId: string) =>
+    ['asset', 'decimals', assetContractId] as const,
+  assetSymbol: (assetContractId: string) =>
+    ['asset', 'symbol', assetContractId] as const,
   scheduledIntents: (address: string, intentRegistryId: string) =>
     ['treasury', 'scheduledIntents', address, intentRegistryId] as const,
 }
@@ -53,30 +64,99 @@ export function useTreasurySnapshot(
 }
 
 /**
- * The treasury's own balance and authorization for an asset — the token
+ * The query behind `useAssetHolding`, separate so its key and its gate can be
+ * checked without rendering.
+ *
+ * Enabled only once `assetId` is a valid contract address: an asset field the
+ * operator is still typing must not fire a read that can only fail.
+ */
+export function assetHoldingQuery(
+  address: string | null,
+  contracts: ContractSet,
+  assetId: string
+) {
+  const holder = contracts.smartAccount
+  return {
+    queryKey: treasuryKeys.assetHolding(
+      address ?? 'disconnected',
+      holder,
+      assetId
+    ),
+    queryFn: () => loadAssetHolding(address as string, holder, assetId),
+    enabled: address !== null && StrKey.isValidContract(assetId),
+    staleTime: 15_000,
+  }
+}
+
+/**
+ * The treasury's own balance and authorization for `assetId` — the token
  * contract's gate, which is checked before any policy this project owns and
  * is invisible in `TreasuryStatus`.
  *
- * Defaults to the treasury itself as holder, which is what every payment
+ * The holder is always the treasury itself, which is what every payment
  * screen needs: funds leave the smart account, never the connected wallet.
+ * Payment and split pass their draft's own asset; the Treasury panel passes
+ * the default asset.
  */
 export function useAssetHolding(
   address: string | null,
   contracts: ContractSet = STELLAR_CONFIG.contracts,
-  holder?: string
+  assetId: string = contracts.defaultAsset
 ) {
-  const target = holder ?? contracts.smartAccount
-  return useQuery({
-    queryKey: treasuryKeys.assetHolding(
-      address ?? 'disconnected',
-      target,
-      contracts.defaultAsset
-    ),
-    queryFn: () =>
-      loadAssetHolding(address as string, target, contracts.defaultAsset),
-    enabled: address !== null,
-    staleTime: 15_000,
-  })
+  return useQuery(assetHoldingQuery(address, contracts, assetId))
+}
+
+/**
+ * The query behind `useAssetDecimals`: the token's own `decimals()`, read once
+ * per asset and kept for the life of the page (a token cannot change it).
+ * Disabled until `assetId` is a valid contract address.
+ */
+export function assetDecimalsQuery(assetId: string) {
+  return {
+    queryKey: treasuryKeys.assetDecimals(assetId),
+    queryFn: () => loadAssetDecimals(assetId),
+    enabled: StrKey.isValidContract(assetId),
+    staleTime: Infinity,
+    gcTime: Infinity,
+    retry: 1,
+  }
+}
+
+/**
+ * How many decimal places `assetId`'s amounts carry. Amount fields convert
+ * with it; while it is unknown or unreadable they hold no amount at all, so
+ * nothing can be submitted on a guessed scale.
+ */
+export function useAssetDecimals(assetId: string) {
+  return useQuery(assetDecimalsQuery(assetId))
+}
+
+/** The query behind `useAssetSymbol`, cached like `assetDecimalsQuery`. */
+export function assetSymbolQuery(assetId: string) {
+  return {
+    queryKey: treasuryKeys.assetSymbol(assetId),
+    queryFn: () => loadAssetSymbol(assetId),
+    enabled: StrKey.isValidContract(assetId),
+    staleTime: Infinity,
+    gcTime: Infinity,
+    retry: 1,
+  }
+}
+
+/** The unit label for `assetId` ("XLM", "USDC"), or null when the token
+ * gives none. Display only: callers fall back to the contract id. */
+export function useAssetSymbol(assetId: string) {
+  return useQuery(assetSymbolQuery(assetId))
+}
+
+/**
+ * `assetId`'s unit: its decimals (required to convert any amount) and a
+ * label for it. See `resolveAssetUnit`.
+ */
+export function useAssetUnit(assetId: string) {
+  const decimals = useAssetDecimals(assetId)
+  const symbol = useAssetSymbol(assetId)
+  return resolveAssetUnit(assetId, decimals, symbol.data)
 }
 
 /**

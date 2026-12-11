@@ -57,6 +57,13 @@ export function validateAssetRuleDraft({
   maxSingleTransfer: string
 }) {
   assertAddress('Asset contract', asset)
+  // Base units, as the cap field writes them; empty while its text does not
+  // parse. Checked before BigInt, which reads '' as 0n.
+  if (maxSingleTransfer.trim() === '') {
+    throw new Error(
+      'Single-transfer cap is missing or invalid. Check the cap field.'
+    )
+  }
   let parsed: bigint
   try {
     parsed = BigInt(maxSingleTransfer)
@@ -127,16 +134,26 @@ export function validateVersionBump({
  * SmartAccount's `__check_auth`, which would make the treasury permanently
  * unusable. Whether OpenZeppelin's `stellar-accounts` guards this on-chain is
  * unverified, so the client blocks it unconditionally.
+ *
+ * `signerId` is a position in `rule.signers`, which holds every decoded
+ * signer, External ones included. A signer the console could not decode is
+ * missing from that list, which only makes this guard stricter.
  */
 export function signerRemovalBlock(
   rule: ContextRule,
   signerId: number
 ): string | null {
-  if (rule.signerAddresses.length <= 1) {
+  if (rule.signers.length <= 1) {
     return 'This is the only signer on the rule. Removing it would leave the treasury with no way to authorize anything, permanently.'
   }
-  if (signerId < 0 || signerId >= rule.signerAddresses.length) {
+  const signer = rule.signers[signerId]
+  if (signerId < 0 || signer === undefined) {
     return 'That signer is not part of this rule.'
+  }
+  // Removal resolves the signer id from a Delegated address (`get_signer_id`
+  // via `signerDelegatedScVal`); an External signer has no such address.
+  if (signer.kind === 'external') {
+    return 'External signers (such as passkeys) cannot be revoked from this console.'
   }
   return null
 }
@@ -174,5 +191,6 @@ export function isSelfRemoval(
   walletAddress: string | null
 ): boolean {
   if (!walletAddress) return false
-  return rule.signerAddresses[signerId] === walletAddress
+  const signer = rule.signers[signerId]
+  return signer?.kind === 'delegated' && signer.address === walletAddress
 }

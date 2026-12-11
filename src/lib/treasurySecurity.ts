@@ -67,6 +67,32 @@ export function computeWeakestRule(rules: ContextRule[]): WeakestRuleSummary {
 }
 
 /**
+ * Whether the contract would still accept a rule at `currentLedger`.
+ *
+ * `valid_until` is a ledger sequence, not a timestamp: OZ `stellar-accounts`
+ * `get_validated_context_by_id` refuses a rule (`UnvalidatedContext`) once
+ * `valid_until < ledger.sequence()`, so a rule is still live on its last
+ * valid ledger. A rule with no `valid_until` never expires.
+ */
+export function isRuleLive(
+  rule: Pick<ContextRule, 'validUntil'>,
+  currentLedger: number
+): boolean {
+  return rule.validUntil === undefined || rule.validUntil >= currentLedger
+}
+
+/** The rules still live at `currentLedger`, or all of them when the ledger
+ * is unknown. Expiry is only ever dropped from the *authorizing* choice:
+ * the console still lists an expired rule so it can be seen and removed. */
+export function liveRules(
+  rules: ContextRule[],
+  currentLedger: number | undefined
+): ContextRule[] {
+  if (currentLedger === undefined) return rules
+  return rules.filter((rule) => isRuleLive(rule, currentLedger))
+}
+
+/**
  * Which rule the connected wallet will actually authorize a smart_account
  * write through, and whether one signature can satisfy it.
  *
@@ -83,11 +109,11 @@ export function computeWeakestRule(rules: ContextRule[]): WeakestRuleSummary {
  *
  * Two deliberate asymmetries, both erring toward silence:
  *
- * - Membership is read from `signerAddresses`, a best-effort regex scrape
- *   that misses non-`G` signers (`Signer::Delegated(C...)`). A wallet that
- *   does not appear is therefore *unknown*, never "cannot sign" -- so an
+ * - Membership is read from `signerAddresses`, the rule's decoded Delegated
+ *   signers. An entry the console cannot decode is left out, so a wallet
+ *   that does not appear is treated as *unknown*, never "cannot sign" -- an
  *   empty `rules` leaves `blocked` false rather than blocking a wallet that
- *   can in fact authorize.
+ *   might in fact authorize.
  * - A policy-gated rule could carry a 1-of-N threshold that one signature
  *   satisfies. That threshold is not readable here (no threshold-policy
  *   contract is deployed in this system), so such a rule makes the outcome
@@ -95,10 +121,14 @@ export function computeWeakestRule(rules: ContextRule[]): WeakestRuleSummary {
  *
  * Requirement counts come from `signerCount`, the contract-enforced number,
  * for the same reason `computeWeakestRule` uses it.
+ *
+ * With `currentLedger`, rules past their `valid_until` ledger are left out,
+ * since the contract would refuse them. Without it, nothing is filtered.
  */
 export function findAuthorizingPath(
   rules: ContextRule[],
-  connectedAddress: string | null
+  connectedAddress: string | null,
+  currentLedger?: number
 ): AuthorizingPath {
   if (!connectedAddress) {
     return {
@@ -110,7 +140,7 @@ export function findAuthorizingPath(
     }
   }
 
-  const walletRules = rules.filter((rule) =>
+  const walletRules = liveRules(rules, currentLedger).filter((rule) =>
     rule.signerAddresses.includes(connectedAddress)
   )
   const soleSignerRule =

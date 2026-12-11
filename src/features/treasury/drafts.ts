@@ -29,6 +29,17 @@ function parsePositiveBigInt(label: string, value: string) {
   }
 }
 
+/** A draft amount in base units. The amount field leaves it empty while its
+ * text does not parse, so empty reads as missing, not as a bad integer. */
+function parsePositiveAmount(label: string, value: string) {
+  if (!/^\d+$/.test(value)) {
+    throw new Error(`${label} is missing or invalid. Check the amount field.`)
+  }
+  if (BigInt(value) <= 0n) {
+    throw new Error(`${label} must be greater than zero.`)
+  }
+}
+
 function parseU32(label: string, value: string | number) {
   const parsed = Number(value)
   if (!Number.isSafeInteger(parsed) || parsed < 0 || parsed > MAX_U32) {
@@ -40,7 +51,7 @@ function parseU32(label: string, value: string | number) {
 export function validatePaymentDraft(draft: PaymentDraft) {
   assertAddress('Asset contract', draft.asset)
   assertAddress('Destination', draft.destination)
-  parsePositiveBigInt('Amount', draft.amount)
+  parsePositiveAmount('Amount', draft.amount)
   const nonce = parsePositiveBigInt('Nonce', draft.nonce)
   if (nonce > MAX_U64) {
     throw new Error('Nonce must fit in u64.')
@@ -89,7 +100,7 @@ export function validateSplitDraft(draft: SplitDraft) {
   }
   draft.destinations.forEach((entry, index) => {
     assertAddress(`Destination ${index + 1}`, entry.destination)
-    parsePositiveBigInt(`Amount ${index + 1}`, entry.amount)
+    parsePositiveAmount(`Amount ${index + 1}`, entry.amount)
   })
   const addresses = draft.destinations.map((entry) => entry.destination)
   if (new Set(addresses).size !== addresses.length) {

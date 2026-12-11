@@ -1,4 +1,4 @@
-import { findAuthorizingPath } from '@/lib/treasurySecurity'
+import { findAuthorizingPath, liveRules } from '@/lib/treasurySecurity'
 import type {
   ContextRule,
   ExecutionStep,
@@ -40,20 +40,27 @@ export type SmartAccountAuthPlan = {
  *
  * The type-then-first fallback is kept for the disconnected case, and for a
  * wallet on no readable rule, so the UI still has a rule to describe.
+ *
+ * With `currentLedger`, rules past their `valid_until` ledger are never
+ * picked, the fallback included: the contract would refuse them.
  */
 export function selectRuleForSigner(
   rules: ContextRule[],
-  signerAddress: string | null
+  signerAddress: string | null,
+  currentLedger?: number
 ): ContextRule | null {
-  const path = findAuthorizingPath(rules, signerAddress)
+  const candidates = liveRules(rules, currentLedger)
+  const path = findAuthorizingPath(candidates, signerAddress)
   const owned = path.soleSignerRule ?? path.policyGatedRules[0] ?? path.rules[0]
   if (owned) {
     return owned
   }
 
   return (
-    rules.find((rule) => rule.contextType.toLowerCase().includes('default')) ??
-    rules[0] ??
+    candidates.find((rule) =>
+      rule.contextType.toLowerCase().includes('default')
+    ) ??
+    candidates[0] ??
     null
   )
 }
@@ -61,9 +68,10 @@ export function selectRuleForSigner(
 export function buildTransferAuthPlan(
   draft: PaymentDraft,
   wallet: WalletState,
-  rules: ContextRule[]
+  rules: ContextRule[],
+  currentLedger?: number
 ): SmartAccountAuthPlan {
-  const selectedRule = selectRuleForSigner(rules, wallet.address)
+  const selectedRule = selectRuleForSigner(rules, wallet.address, currentLedger)
   const requiredDelegatedSigners = selectedRule?.signerAddresses ?? []
   const walletCanApprove =
     Boolean(wallet.address) &&

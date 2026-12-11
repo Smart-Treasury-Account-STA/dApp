@@ -1,5 +1,6 @@
 'use client'
 
+import { useState } from 'react'
 import type { Dispatch, SetStateAction } from 'react'
 
 import { useMutation } from '@tanstack/react-query'
@@ -14,12 +15,14 @@ import {
 
 import { Button } from '@/components/ui/button'
 import { STELLAR_CONFIG } from '@/config'
+import { AmountInput } from '@/features/treasury/components/amount-input'
 import {
   FormField,
   SectionHeader,
 } from '@/features/treasury/components/primitives'
+import { useAssetHolding, useAssetUnit } from '@/features/treasury/queries'
+import { assetUnitProblem, describeAmount } from '@/lib/amount'
 import { describeAssetReadiness, totalRequested } from '@/lib/assetHolding'
-import type { AssetHolding } from '@/lib/assetHolding'
 import type { ContractSet } from '@/lib/env'
 import { makeNonce } from '@/lib/format'
 import { describeReceipt } from '@/lib/receipt'
@@ -36,31 +39,57 @@ function emptyDestination() {
   return { destination: '', amount: '' }
 }
 
+/** The first row's starting amount, in the asset's unit. */
+const DEFAULT_FIRST_AMOUNT = '0.1'
+
 export function SplitSection({
-  assetHolding,
   contracts = STELLAR_CONFIG.contracts,
   draft,
   onDraftChange,
   onNotice,
   wallet,
 }: {
-  /** Null while loading or disconnected — an unknown holding never blocks. */
-  assetHolding: AssetHolding | null
   contracts?: ContractSet
   draft: SplitDraft
   onDraftChange: Dispatch<SetStateAction<SplitDraft>>
   onNotice: (notice: SimulationResult | null) => void
   wallet: WalletState
 }) {
+  // The treasury's holding of the asset this split actually sends. Unknown
+  // (loading, disconnected, or an asset field still being typed) never
+  // blocks.
+  const assetHolding =
+    useAssetHolding(wallet.address, contracts, draft.asset).data ?? null
+  const unit = useAssetUnit(draft.asset)
+  const total = totalRequested(draft.destinations.map((entry) => entry.amount))
   // Checked against the split's own total, not just "can it send anything":
   // a treasury with a balance can still be short for this particular batch.
   const readiness = assetHolding
-    ? describeAssetReadiness(
-        assetHolding,
-        totalRequested(draft.destinations.map((entry) => entry.amount))
-      )
+    ? describeAssetReadiness(assetHolding, total, {
+        name: unit.label,
+        decimals:
+          unit.state.status === 'ready' ? unit.state.unit.decimals : undefined,
+      })
     : null
   const blocked = readiness && !readiness.ready ? readiness : null
+  // Nothing is signed on a guessed scale: without the asset's decimals, or
+  // with any amount its field could not read, that row holds no amount.
+  const amountProblem =
+    assetUnitProblem(unit.state) ??
+    (draft.destinations.some((entry) => entry.amount === '')
+      ? 'Enter a valid amount for every destination first.'
+      : null)
+  const totalText =
+    unit.state.status === 'ready'
+      ? describeAmount(total, unit.state.unit)
+      : `${total} units`
+
+  // Row identity for the amount fields, which keep their own text: keyed by
+  // position, removing a row would hand its text to the next one. The draft
+  // carries no ids, so they live here, edited in step with the rows.
+  const [rowIds, setRowIds] = useState(() =>
+    draft.destinations.map((_, index) => index)
+  )
 
   const submitSplitMutation = useMutation({
     mutationFn: async () => {
@@ -80,8 +109,7 @@ export function SplitSection({
         ok: true,
         pending: true,
         title: 'Split approval requested',
-        detail:
-          'Approve the SmartAccount authorization entry and the prepared split transaction.',
+        detail: `Sending ${totalText} in total to ${draft.destinations.length} destinations. Approve the SmartAccount authorization entry and the prepared split transaction.`,
       })
     },
     onSuccess: (receipt) => {
@@ -128,6 +156,7 @@ export function SplitSection({
   }
 
   function addDestination() {
+    setRowIds((ids) => [...ids, Math.max(-1, ...ids) + 1])
     onDraftChange((current) => ({
       ...current,
       destinations: [...current.destinations, emptyDestination()],
@@ -135,6 +164,7 @@ export function SplitSection({
   }
 
   function removeDestination(index: number) {
+    setRowIds((ids) => ids.filter((_, i) => i !== index))
     onDraftChange((current) => ({
       ...current,
       destinations: current.destinations.filter((_, i) => i !== index),
@@ -163,8 +193,8 @@ export function SplitSection({
       <div className="grid gap-3">
         {draft.destinations.map((entry, index) => (
           <div
-            className="grid grid-cols-[1fr_1fr_auto] items-end gap-2 max-sm:grid-cols-1"
-            key={index}
+            className="grid grid-cols-[1fr_1fr_auto] items-start gap-2 max-sm:grid-cols-1"
+            key={rowIds[index] ?? `row-${index}`}
           >
             <FormField
               label={`Destination ${index + 1}`}
@@ -173,12 +203,17 @@ export function SplitSection({
               }
               value={entry.destination}
             />
-            <FormField
+            <AmountInput
+              assetId={draft.asset}
+              defaultText={rowIds[index] === 0 ? DEFAULT_FIRST_AMOUNT : ''}
               label="Amount"
               onChange={(value) => updateDestination(index, 'amount', value)}
               value={entry.amount}
             />
+            {/* Level with the inputs, below their labels: the amount field's
+                hint line makes the row taller than the inputs. */}
             <Button
+              className="mt-7 max-sm:mt-0"
               disabled={draft.destinations.length <= 2}
               onClick={() => removeDestination(index)}
               size="icon"
@@ -245,10 +280,11 @@ export function SplitSection({
           disabled={
             !wallet.connected ||
             submitSplitMutation.isPending ||
-            blocked !== null
+            blocked !== null ||
+            amountProblem !== null
           }
           onClick={() => submitSplitMutation.mutate()}
-          title={blocked?.message}
+          title={amountProblem ?? blocked?.message}
         >
           {submitSplitMutation.isPending ? (
             <Loader2 className="animate-spin" size={18} />

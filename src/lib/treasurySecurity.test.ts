@@ -8,11 +8,16 @@ const WALLET = 'GB2KHXT4RZBQFPLXK7IGVCUZDSVE6M6HL2AS4JZQ2GHJZ4XZQ7PIEQ4T'
 const OTHER = 'GAK3XILRBYBMBOCZMSLL2CLR6WPQLEIOC6ZCYYPTE4OIAX3PCFFO2YMU'
 
 function rule(overrides: Partial<ContextRule> & { id: number }): ContextRule {
+  const signerAddresses = overrides.signerAddresses ?? ['GSIGNER']
   return {
     name: `rule-${overrides.id}`,
     contextType: 'Default',
     signerCount: 1,
-    signerAddresses: ['GSIGNER'],
+    signerAddresses,
+    signers: signerAddresses.map((address) => ({
+      kind: 'delegated' as const,
+      address,
+    })),
     policyCount: 0,
     ...overrides,
   }
@@ -61,10 +66,10 @@ describe('computeWeakestRule', () => {
         signerCount: 5,
         signerAddresses: ['A', 'B', 'C', 'D', 'E'],
       }),
-      // Simulates a rule with a non-`G` (e.g. Signer::Delegated contract
-      // address) signer that the best-effort regex scrape in stellarClient.ts
-      // could not read -- signerAddresses is empty, but the rule genuinely
-      // has 3 signers per signerCount, the contract-enforced source of truth.
+      // Simulates a rule whose signers the console could not decode (or
+      // only External ones) -- signerAddresses is empty, but the rule
+      // genuinely has 3 signers per signerCount, the contract-enforced
+      // source of truth.
       rule({ id: 1, signerCount: 3, signerAddresses: [] }),
     ]
 
@@ -148,7 +153,7 @@ describe('findAuthorizingPath', () => {
   })
 
   it('stays silent when the wallet is on no readable rule at all', () => {
-    // signerAddresses is a best-effort scrape that misses non-`G` signers, so
+    // A signer the console cannot decode is left out of signerAddresses, so
     // "not found" means unknown, never "this wallet cannot sign" -- claiming a
     // certain failure here would block a wallet that can in fact authorize.
     const rules = [rule({ id: 0, signerCount: 2, signerAddresses: [] })]
@@ -165,6 +170,34 @@ describe('findAuthorizingPath', () => {
 
     expect(path.rules).toEqual([])
     expect(path.blocked).toBe(false)
+  })
+
+  it('ignores a rule whose valid_until ledger is behind the current ledger', () => {
+    // The contract refuses an expired rule (UnvalidatedContext), so picking
+    // it would build an authorization that fails on-chain after signing.
+    const rules = [
+      rule({ id: 0, signerAddresses: [WALLET], validUntil: 999 }),
+      rule({ id: 1, signerCount: 2, signerAddresses: [WALLET, OTHER] }),
+    ]
+
+    const path = findAuthorizingPath(rules, WALLET, 1_000)
+
+    expect(path.rules.map((r) => r.id)).toEqual([1])
+    expect(path.soleSignerRule).toBeNull()
+  })
+
+  it('keeps a rule on its last valid ledger', () => {
+    const rules = [
+      rule({ id: 0, signerAddresses: [WALLET], validUntil: 1_000 }),
+    ]
+
+    expect(findAuthorizingPath(rules, WALLET, 1_000).soleSignerRule?.id).toBe(0)
+  })
+
+  it('does not filter on expiry when the current ledger is unknown', () => {
+    const rules = [rule({ id: 0, signerAddresses: [WALLET], validUntil: 999 })]
+
+    expect(findAuthorizingPath(rules, WALLET).soleSignerRule?.id).toBe(0)
   })
 
   it('prefers a satisfiable rule over a blocking one when the wallet is on both', () => {

@@ -54,6 +54,14 @@ describe('validatePaymentDraft', () => {
     )
   })
 
+  it('says an empty amount is missing, not that it must be an integer', () => {
+    // The amount field leaves the draft empty while its text does not parse;
+    // the operator typed decimals, so "must be a positive integer" misleads.
+    expect(() => validatePaymentDraft({ ...payment, amount: '' })).toThrow(
+      'Amount is missing or invalid. Check the amount field.'
+    )
+  })
+
   it('rejects a fractional amount', () => {
     expect(() => validatePaymentDraft({ ...payment, amount: '1.5' })).toThrow(
       /Amount/

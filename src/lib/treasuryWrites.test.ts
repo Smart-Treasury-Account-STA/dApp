@@ -74,6 +74,7 @@ describe('policy_engine write descriptors', () => {
       asset: ASSET,
       enabled: true,
       maxSingleTransfer: '10000000',
+      unit: { decimals: 7, symbol: 'XLM' },
     })
 
     const rule = op.args[1] as xdr.ScVal
@@ -81,6 +82,29 @@ describe('policy_engine write descriptors', () => {
       entry.key().sym().toString()
     )
     expect(keys).toEqual(['enabled', 'max_single_transfer'])
+  })
+
+  it('confirms the cap in the asset unit and in the base units it sends', () => {
+    const op = setAssetRuleOperation({
+      asset: ASSET,
+      enabled: true,
+      maxSingleTransfer: '55000000',
+      unit: { decimals: 7, symbol: 'XLM' },
+    })
+
+    expect(op.summary).toBe(
+      `Enable ${ASSET} with a single-transfer cap of 5.5 XLM (55000000 units).`
+    )
+    expect(op.args[1].map()?.[1].val().i128().lo().toString()).toBe('55000000')
+  })
+
+  it('disables an asset without needing its unit, at a zero cap', () => {
+    // Disabling is the write most needed when an asset misbehaves, including
+    // one whose decimals() cannot be read, so it must not depend on them.
+    const op = setAssetRuleOperation({ asset: ASSET, enabled: false })
+
+    expect(op.summary).toBe(`Disable ${ASSET} for all transfers.`)
+    expect(op.args[1].map()?.[1].val().i128().lo().toString()).toBe('0')
   })
 
   it('carries the operation symbol and the allowed flag', () => {

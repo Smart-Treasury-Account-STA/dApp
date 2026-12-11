@@ -24,6 +24,7 @@ import { useTheme } from 'next-themes'
 import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
+import { WalletNetworkBanner } from '@/components/wallet-network-banner'
 import { NETWORK, STELLAR_CONFIG } from '@/config'
 import { GuardiansSection } from '@/features/treasury/components/guardians-section'
 import { PaymentSection } from '@/features/treasury/components/payment-section'
@@ -48,6 +49,7 @@ import type { ContractSet } from '@/lib/env'
 import { makeIntentId, makeNonce, truncateAddress } from '@/lib/format'
 import { buildTransferAuthPlan } from '@/lib/smartAccountAuth'
 import { buildToastFeedback } from '@/lib/toastFeedback'
+import { describeWalletNetwork } from '@/lib/walletNetwork'
 import { useWallet } from '@/providers/wallet-provider'
 import type {
   NetworkHealth,
@@ -80,17 +82,21 @@ export function TreasuryConsole({
   const { setTheme, resolvedTheme } = useTheme()
   const { wallet, connect, disconnect } = useWallet()
   const [notice, setNotice] = useState<SimulationResult | null>(null)
+  // Draft amounts are base units, and start empty: each amount field holds
+  // its own default in the asset's unit ("0.5") and writes the base units
+  // once the asset's decimals are read. A base-unit default here would
+  // assume a scale before the token has stated one.
   const [paymentDraft, setPaymentDraft] = useState<PaymentDraft>({
     asset: contracts.defaultAsset,
     destination: STELLAR_CONFIG.defaultDestination,
-    amount: '5000000',
+    amount: '',
     nonce: makeNonce(),
     expectedPolicyVersion: 1,
   })
   const [scheduleDraft, setScheduleDraft] = useState<ScheduleDraft>({
     asset: contracts.defaultAsset,
     destination: STELLAR_CONFIG.defaultDestination,
-    amount: '1000000',
+    amount: '',
     nonce: makeNonce(),
     expectedPolicyVersion: 1,
     intentId: makeIntentId(),
@@ -102,7 +108,7 @@ export function TreasuryConsole({
   const [splitDraft, setSplitDraft] = useState<SplitDraft>({
     asset: contracts.defaultAsset,
     destinations: [
-      { destination: STELLAR_CONFIG.defaultDestination, amount: '1000000' },
+      { destination: STELLAR_CONFIG.defaultDestination, amount: '' },
       { destination: '', amount: '' },
     ],
     nonce: makeNonce(),
@@ -111,9 +117,15 @@ export function TreasuryConsole({
 
   const snapshotQuery = useTreasurySnapshot(wallet.address, contracts)
   const rulesQuery = useContextRules(wallet.address, contracts)
-  // The token contract's gate on the treasury's own holding -- checked before
-  // any policy this project owns, and not reflected anywhere in TreasuryStatus.
-  const assetHoldingQuery = useAssetHolding(wallet.address, contracts)
+  // The token contract's gate on the treasury's own holding of the default
+  // asset -- checked before any policy this project owns, and not reflected
+  // anywhere in TreasuryStatus. Payment and split read their own draft's
+  // asset instead.
+  const assetHoldingQuery = useAssetHolding(
+    wallet.address,
+    contracts,
+    contracts.defaultAsset
+  )
   const assetReadiness = assetHoldingQuery.data
     ? describeAssetReadiness(assetHoldingQuery.data)
     : null
@@ -131,8 +143,14 @@ export function TreasuryConsole({
         : 'ready'
 
   const authPlan = useMemo(
-    () => buildTransferAuthPlan(paymentDraft, wallet, rules),
-    [paymentDraft, rules, wallet]
+    () =>
+      buildTransferAuthPlan(
+        paymentDraft,
+        wallet,
+        rules,
+        latestLedger ?? undefined
+      ),
+    [latestLedger, paymentDraft, rules, wallet]
   )
 
   // Raise every notice as a toast. The actions that produce one sit far down a
@@ -197,11 +215,27 @@ export function TreasuryConsole({
     setNotice(null)
     try {
       const connected = await connect()
-      setNotice({
-        ok: true,
-        title: 'Wallet connected',
-        detail: `${truncateAddress(connected.address)} is connected on ${NETWORK.label}.`,
-      })
+      const address = truncateAddress(connected.wallet.address)
+      const banner = describeWalletNetwork(
+        connected.network,
+        STELLAR_CONFIG.networkPassphrase
+      )
+      // Never "connected on mainnet" for a wallet that says otherwise, or
+      // cannot say: the same words as the banner, so the two agree.
+      setNotice(
+        banner === null
+          ? {
+              ok: true,
+              title: 'Wallet connected',
+              detail: `${address} is connected on ${NETWORK.label}.`,
+            }
+          : {
+              ok: banner.tone !== 'block',
+              title:
+                banner.tone === 'block' ? banner.title : 'Wallet connected',
+              detail: `${address} is connected. ${banner.message}`,
+            }
+      )
     } catch (error) {
       setNotice({
         ok: false,
@@ -320,6 +354,8 @@ export function TreasuryConsole({
           </div>
         </header>
 
+        <WalletNetworkBanner />
+
         <TreasurySection
           assetReadiness={assetReadiness}
           connected={wallet.connected}
@@ -351,7 +387,6 @@ export function TreasuryConsole({
 
         <section className="grid grid-cols-[minmax(0,1.08fr)_minmax(340px,0.92fr)] gap-5 max-xl:grid-cols-1">
           <PaymentSection
-            assetHolding={assetHoldingQuery.data ?? null}
             contracts={contracts}
             draft={paymentDraft}
             onDraftChange={setPaymentDraft}
@@ -370,7 +405,6 @@ export function TreasuryConsole({
         </section>
 
         <SplitSection
-          assetHolding={assetHoldingQuery.data ?? null}
           contracts={contracts}
           draft={splitDraft}
           onDraftChange={setSplitDraft}

@@ -227,7 +227,7 @@ function describeExecution(
     ? findEvent(parseContractEvents(eventsForOp), 'auto_ok')
     : undefined
   return executed
-    ? `Executed child ${executed.child_sequence}: ${executed.amount.toString()} of ${truncateAddress(executed.asset)} to ${truncateAddress(executed.destination)}.`
+    ? `Executed child ${executed.child_sequence}: ${executed.amount.toString()} base units of ${truncateAddress(executed.asset)} to ${truncateAddress(executed.destination)}.`
     : 'Scheduled payment executed exactly once for the consumed child sequence.'
 }
 

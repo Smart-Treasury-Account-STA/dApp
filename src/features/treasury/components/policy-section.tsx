@@ -10,12 +10,17 @@ import { Label } from '@/components/ui/label'
 import { Select } from '@/components/ui/select'
 import { STELLAR_CONFIG } from '@/config'
 import {
+  AmountInput,
+  AssetAmount,
+} from '@/features/treasury/components/amount-input'
+import {
   FormField,
   SectionHeader,
 } from '@/features/treasury/components/primitives'
 import { WriteConfirmDialog } from '@/features/treasury/components/write-confirm-dialog'
 import type { StagedWrite } from '@/features/treasury/components/write-confirm-dialog'
 import {
+  useAssetUnit,
   useTreasuryAuthority,
   useTreasurySnapshot,
 } from '@/features/treasury/queries'
@@ -26,6 +31,7 @@ import {
   validateOperationDraft,
   validateVersionBump,
 } from '@/features/treasury/writeDrafts'
+import { assetUnitProblem } from '@/lib/amount'
 import type { ContractSet } from '@/lib/env'
 import { findAmountCap, probePolicy } from '@/lib/policyProbe'
 import { describeReceipt } from '@/lib/receipt'
@@ -79,10 +85,14 @@ export function PolicySection({
   const authorityQuery = useTreasuryAuthority(wallet.address, contracts)
   const currentVersion = snapshotQuery.data?.policyVersion ?? 1
 
+  // `maxSingleTransfer` is in base units, as the contract takes it; the cap
+  // field below converts from the asset's unit and starts at one token.
   const [assetDraft, setAssetDraft] = useState({
     asset: contracts.defaultAsset,
-    maxSingleTransfer: '10000000',
+    maxSingleTransfer: '',
   })
+  const assetUnit = useAssetUnit(assetDraft.asset)
+  const capProblem = assetUnitProblem(assetUnit.state)
   const [destinationDraft, setDestinationDraft] = useState(
     STELLAR_CONFIG.defaultDestination
   )
@@ -111,7 +121,7 @@ export function PolicySection({
         verdict.allowed || verdict.reason === 'destination'
           ? await findAmountCap(simulate, input)
           : null
-      return { verdict, cap: cap === null ? null : cap.toString() }
+      return { verdict, cap, asset: input.asset }
     },
     onError: (error) =>
       onNotice({
@@ -258,9 +268,17 @@ export function PolicySection({
                 ? 'allowed'
                 : REASON_LABEL[checkMutation.data.verdict.reason]}
             </strong>
-            {checkMutation.data.cap !== null
-              ? ` (cap: ${checkMutation.data.cap})`
-              : ''}
+            {checkMutation.data.cap !== null ? (
+              <>
+                {' '}
+                (cap:{' '}
+                <AssetAmount
+                  assetId={checkMutation.data.asset}
+                  units={checkMutation.data.cap}
+                />
+                )
+              </>
+            ) : null}
           </p>
         ) : null}
       </div>
@@ -279,7 +297,9 @@ export function PolicySection({
           onChange={(asset) => setAssetDraft((d) => ({ ...d, asset }))}
           value={assetDraft.asset}
         />
-        <FormField
+        <AmountInput
+          assetId={assetDraft.asset}
+          defaultText="1"
           label="Single-transfer cap"
           onChange={(maxSingleTransfer) =>
             setAssetDraft((d) => ({ ...d, maxSingleTransfer }))
@@ -288,25 +308,38 @@ export function PolicySection({
         />
         <div className="flex gap-2">
           <Button
+            disabled={capProblem !== null}
             onClick={() =>
               submit(() => {
+                if (assetUnit.state.status !== 'ready') {
+                  throw new Error(capProblem ?? 'Asset unit unknown.')
+                }
                 validateAssetRuleDraft({ ...assetDraft, enabled: true })
                 return setAssetRuleOperation({
                   ...assetDraft,
                   enabled: true,
+                  unit: assetUnit.state.unit,
                   contracts,
                 })
               })
             }
+            title={capProblem ?? undefined}
           >
             Enable asset
           </Button>
+          {/* Not gated on the cap field: disabling writes a zero cap and needs
+              no unit, so an asset whose decimals cannot be read can still be
+              switched off. */}
           <Button
             onClick={() =>
               submit(() => {
-                validateAssetRuleDraft({ ...assetDraft, enabled: false })
+                validateAssetRuleDraft({
+                  asset: assetDraft.asset,
+                  enabled: false,
+                  maxSingleTransfer: '0',
+                })
                 return setAssetRuleOperation({
-                  ...assetDraft,
+                  asset: assetDraft.asset,
                   enabled: false,
                   contracts,
                 })

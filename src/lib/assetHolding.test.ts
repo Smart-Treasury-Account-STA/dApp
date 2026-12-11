@@ -54,6 +54,31 @@ describe('describeAssetReadiness', () => {
     })
   })
 
+  it('names the selected asset rather than "this asset"', () => {
+    const asset = { name: 'USDC' }
+
+    for (const result of [
+      describeAssetReadiness(holding({ missing: true }), undefined, asset),
+      describeAssetReadiness(holding({ authorized: false }), undefined, asset),
+      describeAssetReadiness(holding({ balance: 0n }), undefined, asset),
+      describeAssetReadiness(holding({ balance: 100n }), 500n, asset),
+    ]) {
+      expect(result.ready === false && result.message).toMatch(/USDC/)
+    }
+  })
+
+  it('states a shortfall in the asset unit when its decimals are known', () => {
+    const result = describeAssetReadiness(
+      holding({ balance: 30_000_000n }),
+      55_000_000n,
+      { name: 'XLM', decimals: 7 }
+    )
+
+    expect(result.ready === false && result.message).toBe(
+      'This payment needs 5.5 XLM but the balance is 3 XLM.'
+    )
+  })
+
   it('accepts an amount exactly equal to the balance', () => {
     expect(describeAssetReadiness(holding({ balance: 100n }), 100n)).toEqual({
       ready: true,

@@ -1,5 +1,7 @@
 import { findEvent, parseContractEvents } from 'sta-sdk'
 
+import { describeAmount } from '@/lib/amount'
+import type { AssetUnit } from '@/lib/amount'
 import { truncateAddress } from '@/lib/format'
 import type { SimulationResult, TransactionReceipt } from '@/types'
 
@@ -8,6 +10,22 @@ export type ReceiptLabels = {
   confirmedTitle: string
   /** Shown while the outcome is still unknown. */
   submittedTitle: string
+  /** The unit of the asset the caller sent, to state amounts in it. Used
+   * only for events of that same asset. */
+  amountUnit?: { assetId: string; unit: AssetUnit }
+}
+
+/** An event's amount as the operator reads it: in the asset's unit when the
+ * caller supplied it for this asset, otherwise labelled as base units (the
+ * operator typed "0.5", not "5000000"). */
+function statedAmount(
+  amount: bigint,
+  asset: string,
+  amountUnit: ReceiptLabels['amountUnit']
+) {
+  return amountUnit?.assetId === asset
+    ? describeAmount(amount, amountUnit.unit)
+    : `${amount} base units of ${truncateAddress(asset)}`
 }
 
 /**
@@ -18,13 +36,16 @@ export type ReceiptLabels = {
  * dApp knows how to summarize), so callers can fall back to the plain
  * status line without an awkward empty append.
  */
-function summarizeEvents(receipt: TransactionReceipt): string | null {
+function summarizeEvents(
+  receipt: TransactionReceipt,
+  amountUnit?: ReceiptLabels['amountUnit']
+): string | null {
   if (!receipt.events || receipt.events.length === 0) return null
   const parsed = parseContractEvents(receipt.events)
 
   const paid = findEvent(parsed, 'pay_ok')
   if (paid) {
-    return `Paid ${paid.amount.toString()} of ${truncateAddress(paid.asset)} to ${truncateAddress(paid.destination)}.`
+    return `Paid ${statedAmount(paid.amount, paid.asset, amountUnit)} to ${truncateAddress(paid.destination)}.`
   }
   const split = findEvent(parsed, 'splt_ok')
   if (split) {
@@ -34,7 +55,7 @@ function summarizeEvents(receipt: TransactionReceipt): string | null {
   }
   const scheduled = findEvent(parsed, 'auto_ok')
   if (scheduled) {
-    return `Executed child ${scheduled.child_sequence} of the scheduled payment: ${scheduled.amount.toString()} of ${truncateAddress(scheduled.asset)} to ${truncateAddress(scheduled.destination)}.`
+    return `Executed child ${scheduled.child_sequence} of the scheduled payment: ${statedAmount(scheduled.amount, scheduled.asset, amountUnit)} to ${truncateAddress(scheduled.destination)}.`
   }
   const created = findEvent(parsed, 'intent')
   if (created) {
@@ -63,7 +84,7 @@ export function describeReceipt(
   labels: ReceiptLabels
 ): SimulationResult {
   if (receipt.status === 'SUCCESS') {
-    const eventSummary = summarizeEvents(receipt)
+    const eventSummary = summarizeEvents(receipt, labels.amountUnit)
     return {
       ok: true,
       title: labels.confirmedTitle,

@@ -95,13 +95,42 @@ describe('describeReceipt', () => {
     }
   })
 
+  it("states the paid amount in the asset's unit when the caller knows it", () => {
+    const result = describeReceipt(
+      { hash: 'abc', status: 'SUCCESS', events: [transferPaidEvent()] },
+      {
+        ...LABELS,
+        amountUnit: { assetId: ASSET, unit: { decimals: 7, symbol: 'STA' } },
+      }
+    )
+
+    expect(result.detail).toContain('Paid 0.5 STA (5000000 units) to')
+  })
+
+  it('ignores a unit given for a different asset than the one paid', () => {
+    const result = describeReceipt(
+      { hash: 'abc', status: 'SUCCESS', events: [transferPaidEvent()] },
+      {
+        ...LABELS,
+        amountUnit: {
+          assetId: 'CBRYGIR3ORDW5LE6J7AVPSKRNTMRUYHD6FVPHQMJGPQLQ5FQUZ2U6GFH',
+          unit: { decimals: 2, symbol: 'OTHER' },
+        },
+      }
+    )
+
+    expect(result.detail).toContain('Paid 5000000 base units of')
+  })
+
   it('summarizes a decoded TransferPaid event into the SUCCESS detail line', () => {
     const result = describeReceipt(
       { hash: 'abc', status: 'SUCCESS', events: [transferPaidEvent()] },
       LABELS
     )
 
-    expect(result.detail).toContain('Paid 5000000')
+    // Without the asset's unit the number is labelled as what it is: base
+    // units. Since F7 the operator typed "0.5", not "5000000".
+    expect(result.detail).toContain('Paid 5000000 base units of')
     // Truncated, not full: a 56-character strkey is unbreakable text, and two
     // of them in one sentence overflowed every surface that shows this line
     // -- the relayer job card and the toast. The explorer link carries the

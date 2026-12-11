@@ -123,7 +123,7 @@ export function WriteConfirmDialog({
           // block this dApp raises describes a rule it cannot satisfy on its
           // own, not a rule nobody can satisfy: the signatures can be collected
           // outside the dApp, and the operator may know something the read path
-          // cannot see (signerAddresses misses non-`G` signers). So the block
+          // cannot see (a signer the console could not decode). So the block
           // costs a deliberate second action rather than forbidding the write.
           <label className="text-muted-foreground flex cursor-pointer items-start gap-2 text-xs">
             <input

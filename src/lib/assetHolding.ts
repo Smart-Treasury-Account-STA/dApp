@@ -1,3 +1,5 @@
+import { formatAmount } from '@/lib/amount'
+
 /**
  * Whether a treasury can actually move an asset, separate from whether policy
  * would allow it.
@@ -11,7 +13,7 @@
  */
 
 export type AssetHolding = {
-  /** Balance in stroops, or null when the holder has no balance entry at all. */
+  /** Balance in base units, or null when the holder has no balance entry. */
   balance: bigint | null
   /** The token's authorization flag, or null when there is no balance entry. */
   authorized: boolean | null
@@ -27,6 +29,15 @@ export type AssetReadiness =
       message: string
     }
 
+/** How a readiness message names the asset it is about. */
+export type AssetDescription = {
+  /** Shown mid-sentence: a symbol, or a shortened contract id. */
+  name: string
+  /** The token's decimals, to state amounts in its unit. Without them,
+   * amounts are stated in base units. */
+  decimals?: number
+}
+
 /**
  * Reports the first reason this holder cannot send `amount` of the asset.
  *
@@ -38,18 +49,21 @@ export type AssetReadiness =
  * still could not receive.
  *
  * `amount` is optional: without it this answers "could this holder send
- * anything at all", which is what a status panel wants.
+ * anything at all", which is what a status panel wants. `asset` names the
+ * asset in the message; without it the message says "this asset".
  */
 export function describeAssetReadiness(
   holding: AssetHolding,
-  amount?: bigint
+  amount?: bigint,
+  asset: AssetDescription = { name: 'this asset' }
 ): AssetReadiness {
+  const { name } = asset
+
   if (holding.missing) {
     return {
       ready: false,
       reason: 'missing',
-      message:
-        'No trustline for this asset. A classic account has to create it from its own wallet — the issuer cannot create one on its behalf.',
+      message: `No trustline for ${name}. A classic account has to create it from its own wallet — the issuer cannot create one on its behalf.`,
     }
   }
 
@@ -57,8 +71,7 @@ export function describeAssetReadiness(
     return {
       ready: false,
       reason: 'deauthorized',
-      message:
-        "This asset's issuer requires authorization and has not granted it here yet. No payment of this asset can succeed until the issuer authorizes this address.",
+      message: `The issuer of ${name} requires authorization and has not granted it here yet. No payment of ${name} can succeed until the issuer authorizes this address.`,
     }
   }
 
@@ -68,16 +81,19 @@ export function describeAssetReadiness(
     return {
       ready: false,
       reason: 'empty',
-      message:
-        'The balance of this asset is zero, so there is nothing to send.',
+      message: `The balance of ${name} is zero, so there is nothing to send.`,
     }
   }
 
   if (amount !== undefined && amount > balance) {
+    const stated = (units: bigint) =>
+      asset.decimals === undefined
+        ? `${units} base units of ${name}`
+        : `${formatAmount(units, asset.decimals)} ${name}`
     return {
       ready: false,
       reason: 'insufficient',
-      message: `This payment needs ${amount} but the balance is ${balance}.`,
+      message: `This payment needs ${stated(amount)} but the balance is ${stated(balance)}.`,
     }
   }
 

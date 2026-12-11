@@ -11,6 +11,8 @@ import {
 } from 'sta-sdk'
 
 import { STELLAR_CONFIG } from '@/config'
+import { describeAmount } from '@/lib/amount'
+import type { AssetUnit } from '@/lib/amount'
 import type { ContractSet } from '@/lib/env'
 
 export type WriteStrategy = 'custom-account' | 'source-account'
@@ -104,17 +106,24 @@ export function removeContextRuleOperation({
   }
 }
 
-export function setAssetRuleOperation({
-  asset,
-  enabled,
-  maxSingleTransfer,
-  contracts = STELLAR_CONFIG.contracts,
-}: {
-  asset: string
-  enabled: boolean
-  maxSingleTransfer: string
-  contracts?: ContractSet
-}): WriteOperation {
+/**
+ * `policy_engine.set_asset_rule`.
+ *
+ * Enabling takes the cap in base units, as the contract does, and requires
+ * the asset's `unit` so the confirmation states the cap in that unit next to
+ * the exact base units: a cap is never confirmed on an unknown scale.
+ * Disabling writes a zero cap (the contract accepts any cap on a disabled
+ * rule) and needs no unit, so an asset whose `decimals()` cannot be read can
+ * still be switched off.
+ */
+export function setAssetRuleOperation(
+  input: (
+    | { enabled: true; maxSingleTransfer: string; unit: AssetUnit }
+    | { enabled: false }
+  ) & { asset: string; contracts?: ContractSet }
+): WriteOperation {
+  const { asset, contracts = STELLAR_CONFIG.contracts } = input
+  const cap = input.enabled ? BigInt(input.maxSingleTransfer) : 0n
   return {
     id: `set-asset-rule:${asset}`,
     contractId: contracts.policyEngine,
@@ -122,13 +131,13 @@ export function setAssetRuleOperation({
     args: [
       addressScVal(asset),
       structScVal({
-        enabled: boolScVal(enabled),
-        max_single_transfer: i128ScVal(BigInt(maxSingleTransfer)),
+        enabled: boolScVal(input.enabled),
+        max_single_transfer: i128ScVal(cap),
       }),
     ],
     strategy: 'source-account',
-    summary: enabled
-      ? `Enable ${asset} with a single-transfer cap of ${maxSingleTransfer}.`
+    summary: input.enabled
+      ? `Enable ${asset} with a single-transfer cap of ${describeAmount(cap, input.unit)}.`
       : `Disable ${asset} for all transfers.`,
   }
 }

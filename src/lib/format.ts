@@ -10,11 +10,20 @@ export function formatNumber(value: number | string) {
   return new Intl.NumberFormat('en-US').format(numeric)
 }
 
+/**
+ * A fresh payment nonce, as the decimal string the drafts carry.
+ *
+ * Drawn from the platform CSPRNG with `sta-sdk`'s `randomNonce` layout
+ * (`sdk/src/auth.ts`): 30 random high bits over 32 random low bits, so the
+ * value stays a non-negative 62-bit integer that fits the contract's `u64`.
+ * The nonce is not a secret; a weak source only raises the odds of a
+ * collision, which the contract rejects as a used nonce (#8005).
+ */
 export function makeNonce() {
-  const high = BigInt(Math.floor(Math.random() * Number.MAX_SAFE_INTEGER))
-  const nonce =
-    (high ^ BigInt(Date.now())) & ((BigInt(1) << BigInt(62)) - BigInt(1))
-  return nonce.toString()
+  const words = globalThis.crypto.getRandomValues(new Uint32Array(2))
+  const high = BigInt(words[0] & 0x3fff_ffff)
+  const low = BigInt(words[1])
+  return ((high << 32n) | low).toString()
 }
 
 export function makeIntentId() {

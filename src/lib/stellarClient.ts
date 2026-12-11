@@ -52,11 +52,13 @@ import {
   validateScheduleDraft,
   validateSplitDraft,
 } from '@/features/treasury/drafts'
+import { assetSymbolLabel, readDecimals } from '@/lib/amount'
 import type { AssetHolding } from '@/lib/assetHolding'
 import {
   assertSourceAccountAuthIsRootOnly,
   assertUserAuthWithin,
 } from '@/lib/authScope'
+import { decodeContextRule } from '@/lib/contextRules'
 import type { ContractSet } from '@/lib/env'
 import { describeSimulationFailure } from '@/lib/format'
 import type { LedgerClock } from '@/lib/ledgerClock'
@@ -82,17 +84,6 @@ type SimulationValue =
 
 type SimulatedContractCall = {
   value: SimulationValue
-}
-
-type ContractRuleRecord = {
-  name?: unknown
-  context_type?: unknown
-  contextType?: unknown
-  signers?: unknown
-  signer_ids?: unknown
-  policies?: unknown
-  policy_ids?: unknown
-  valid_until?: unknown
 }
 
 /** The one `rpc.Server` this dApp talks to -- the SDK's factory, so the
@@ -290,13 +281,6 @@ export function invokeContractOperation(
   })
 }
 
-function getSignerAddresses(value: unknown) {
-  const serialized = JSON.stringify(value, (_key, nestedValue) =>
-    typeof nestedValue === 'bigint' ? nestedValue.toString() : nestedValue
-  )
-  return Array.from(new Set(serialized.match(/G[A-Z2-7]{55}/g) ?? []))
-}
-
 /**
  * Names the reason the network refused a transaction.
  *
@@ -373,25 +357,39 @@ export async function submitSignedTransaction(
  * The context rule the connected wallet authorizes under, with the checks
  * that turn a refused signature into a sentence: no rule at all, a rule
  * whose signers could not be read, or a wallet that is on none of them.
+ *
+ * A rule past its `valid_until` ledger is never picked: the contract would
+ * refuse it (`UnvalidatedContext`) after the wallet had signed. The latest
+ * ledger is read only when some rule carries an expiry and the caller has
+ * not already read it.
  */
 async function selectRuleForWallet(
   sourceAddress: string,
   wallet: WalletSigning,
-  contracts: ContractSet
+  contracts: ContractSet,
+  currentLedger?: number
 ): Promise<ContextRule> {
   const rules = await loadContextRules(sourceAddress, contracts)
-  const matchedRule = selectRuleForSigner(rules, wallet.address)
+  const ledger =
+    currentLedger ??
+    (rules.some((rule) => rule.validUntil !== undefined)
+      ? await getLatestLedger()
+      : undefined)
+  const matchedRule = selectRuleForSigner(rules, wallet.address, ledger)
 
   if (!matchedRule) {
     throw new Error('No SmartAccount context rule is available for approval.')
   }
-  if (matchedRule.signerCount > 0 && matchedRule.signerAddresses.length === 0) {
+  if (matchedRule.signerCount > 0 && matchedRule.signers.length === 0) {
     throw new Error(
-      'Could not verify delegated signer addresses for the matched SmartAccount rule.'
+      'Could not read the signers of the matched SmartAccount rule.'
     )
   }
+  // `signers`, not `signerAddresses`: a rule whose only signers are External
+  // (passkeys) has no delegated address at all, and this wallet is still not
+  // one of its signers.
   if (
-    matchedRule.signerAddresses.length > 0 &&
+    matchedRule.signers.length > 0 &&
     !matchedRule.signerAddresses.includes(wallet.address)
   ) {
     throw new Error(
@@ -450,7 +448,8 @@ export async function signAndSubmitContractInvocation({
   const matchedRule = await selectRuleForWallet(
     sourceAddress,
     wallet,
-    contracts
+    contracts,
+    latestLedger.sequence
   )
 
   const rootInvocation = await discoverSmartAccountInvocation(
@@ -538,34 +537,12 @@ function getRecord(value: unknown): Record<string, unknown> {
   return {}
 }
 
-function countCollection(value: unknown, fallback: number) {
-  if (Array.isArray(value)) return value.length
-  if (value instanceof Map) return value.size
-  return fallback
-}
-
 function toTreasuryStatus(status: AccountStatus): TreasuryStatus {
   return {
     initialized: Boolean(status?.initialized),
     paused: Boolean(status?.paused),
     frozen: Boolean(status?.frozen),
     policyVersionHint: Number(status?.policy_version_hint ?? 1),
-  }
-}
-
-function readContextRule(id: number, value: unknown): ContextRule {
-  const raw = getRecord(value) as ContractRuleRecord
-
-  return {
-    id,
-    name: String(raw.name ?? `Context rule ${id}`),
-    contextType: String(raw.context_type ?? raw.contextType ?? 'Default'),
-    signerCount: countCollection(raw.signers ?? raw.signer_ids, 1),
-    policyCount: countCollection(raw.policies ?? raw.policy_ids, 0),
-    signerAddresses: getSignerAddresses(value),
-    validUntil:
-      typeof raw.valid_until === 'number' ? raw.valid_until : undefined,
-    raw,
   }
 }
 
@@ -605,7 +582,7 @@ export async function loadContextRules(
   for (let id = 0; rules.length < count && id < maxId; id += 1) {
     try {
       const rule = await readContextRuleOnChain(net, sourceAddress, id)
-      rules.push(readContextRule(id, rule))
+      rules.push(decodeContextRule(id, rule))
     } catch {
       // No rule at this id — removed or never allocated. Keep scanning.
     }
@@ -680,6 +657,32 @@ export async function loadAssetHolding(
   }
 
   return { balance, authorized, missing }
+}
+
+/**
+ * A token's `decimals()`, checked. Throws rather than guessing when the
+ * reply is unusable: amount fields refuse to convert without it.
+ *
+ * Any account the network knows can source the simulated read; the
+ * configured default destination is one (see lib/simulationSource.ts).
+ */
+export async function loadAssetDecimals(assetContractId: string) {
+  const result = await simulateContractCall(
+    STELLAR_CONFIG.defaultDestination,
+    assetContractId,
+    'decimals'
+  )
+  return readDecimals(result.value)
+}
+
+/** A token's `symbol()` as a unit label ("native" reads as XLM), or null. */
+export async function loadAssetSymbol(assetContractId: string) {
+  const result = await simulateContractCall(
+    STELLAR_CONFIG.defaultDestination,
+    assetContractId,
+    'symbol'
+  )
+  return assetSymbolLabel(result.value)
 }
 
 /** The contracts a `smart_account` is actually wired to, read from its own

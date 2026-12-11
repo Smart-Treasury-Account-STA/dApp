@@ -23,12 +23,17 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { STELLAR_CONFIG } from '@/config'
 import {
+  AmountInput,
+  AssetAmount,
+} from '@/features/treasury/components/amount-input'
+import {
   FormField,
   SectionHeader,
 } from '@/features/treasury/components/primitives'
 import { computeLedgerWindow } from '@/features/treasury/drafts'
 import {
   treasuryKeys,
+  useAssetUnit,
   useRelayerJobs,
   useScheduledIntents,
 } from '@/features/treasury/queries'
@@ -36,6 +41,7 @@ import {
   ensureRelayerSession,
   queueRelayerJob,
 } from '@/features/treasury/relayer-client'
+import { assetUnitProblem, describeAmount } from '@/lib/amount'
 import { LEDGER_CLOSE_SECONDS } from '@/lib/constants'
 import type { ContractSet } from '@/lib/env'
 import { makeIntentId, truncateAddress } from '@/lib/format'
@@ -170,6 +176,13 @@ export function ScheduleSection({
     draftWindow === null ||
     windowNotices.some((notice) => notice.level === 'error')
 
+  // Nothing is signed on a guessed scale: without the asset's decimals, or
+  // with an amount the field could not read, the draft holds no amount.
+  const unit = useAssetUnit(draft.asset)
+  const amountProblem =
+    assetUnitProblem(unit.state) ??
+    (draft.amount === '' ? 'Enter a valid amount first.' : null)
+
   const submitScheduleMutation = useMutation({
     mutationFn: async () => {
       if (!wallet.address) {
@@ -192,8 +205,11 @@ export function ScheduleSection({
         ok: true,
         pending: true,
         title: 'Schedule approval requested',
-        detail:
-          'Approve the SmartAccount authorization entry and the prepared schedule transaction.',
+        detail: `Each execution sends ${
+          unit.state.status === 'ready'
+            ? describeAmount(BigInt(draft.amount), unit.state.unit)
+            : `${draft.amount} units`
+        }; at most ${draft.maxExecutions} executions. Approve the SmartAccount authorization entry and the prepared schedule transaction.`,
       })
     },
     onSuccess: (receipt) => {
@@ -483,8 +499,10 @@ export function ScheduleSection({
           }
           value={draft.intentId}
         />
-        <FormField
-          label="Amount"
+        <AmountInput
+          assetId={draft.asset}
+          defaultText="0.1"
+          label="Amount per execution"
           onChange={(amount) =>
             onDraftChange((current) => ({ ...current, amount }))
           }
@@ -590,10 +608,15 @@ export function ScheduleSection({
           disabled={
             !wallet.connected ||
             windowBlocked ||
+            amountProblem !== null ||
             submitScheduleMutation.isPending
           }
           onClick={onScheduleSubmit}
-          title={windowBlocked ? 'This window has already closed.' : undefined}
+          title={
+            windowBlocked
+              ? 'This window has already closed.'
+              : (amountProblem ?? undefined)
+          }
         >
           {submitScheduleMutation.isPending ? (
             <Loader2 className="animate-spin" size={18} />
@@ -687,9 +710,16 @@ export function ScheduleSection({
                     </Badge>
                   </div>
                   <span className="text-muted-foreground text-sm">
-                    {intent.amount === null
-                      ? 'amount unreadable'
-                      : String(intent.amount)}{' '}
+                    {intent.amount === null ? (
+                      'amount unreadable'
+                    ) : intent.asset === null ? (
+                      `${intent.amount} base units`
+                    ) : (
+                      <AssetAmount
+                        assetId={intent.asset}
+                        units={intent.amount}
+                      />
+                    )}{' '}
                     to{' '}
                     <span title={intent.destination ?? undefined}>
                       {truncateAddress(intent.destination, 7, 6)}

@@ -26,6 +26,10 @@ function rule(signerAddresses: string[]): ContextRule {
     contextType: 'Default',
     signerCount: signerAddresses.length,
     signerAddresses,
+    signers: signerAddresses.map((address) => ({
+      kind: 'delegated' as const,
+      address,
+    })),
     policyCount: 0,
   }
 }
@@ -37,6 +41,7 @@ function ruleWithId(id: number): ContextRule {
     contextType: 'Default',
     signerCount: 1,
     signerAddresses: [SIGNER],
+    signers: [{ kind: 'delegated', address: SIGNER }],
     policyCount: 0,
   }
 }
@@ -113,6 +118,19 @@ describe('validateAssetRuleDraft', () => {
         maxSingleTransfer: '0',
       })
     ).toThrow(/positive/i)
+  })
+
+  it('refuses an empty cap instead of writing it as zero', () => {
+    // The cap field leaves the draft empty while its text does not parse,
+    // and BigInt('') is 0n: a disable would otherwise store a cap of 0 the
+    // operator never typed.
+    for (const enabled of [true, false]) {
+      expect(() =>
+        validateAssetRuleDraft({ asset: ASSET, enabled, maxSingleTransfer: '' })
+      ).toThrow(
+        'Single-transfer cap is missing or invalid. Check the cap field.'
+      )
+    }
   })
 
   it('allows a zero cap when the rule is being disabled', () => {

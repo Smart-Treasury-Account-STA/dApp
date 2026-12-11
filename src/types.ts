@@ -9,11 +9,21 @@ export type TreasuryStatus = {
   policyVersionHint: number
 }
 
+/** One OZ `stellar-accounts` `Signer` on a context rule. */
+export type DecodedSigner =
+  | { kind: 'delegated'; address: string }
+  | { kind: 'external'; verifier: string; keyHex: string }
+
 export type ContextRule = {
   id: number
   name: string
   contextType: string
+  /** The contract's own signer count, read from the raw list's length. */
   signerCount: number
+  /** Every signer this console could decode, in on-chain order. */
+  signers: DecodedSigner[]
+  /** The `Delegated` signers' addresses (G accounts and C contracts): the
+   * ones a wallet can match and the console can revoke by address. */
   signerAddresses: string[]
   policyCount: number
   validUntil?: number

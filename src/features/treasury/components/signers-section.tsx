@@ -25,6 +25,7 @@ import type { StagedWrite } from '@/features/treasury/components/write-confirm-d
 import {
   useContextRules,
   useTreasuryAuthority,
+  useTreasurySnapshot,
 } from '@/features/treasury/queries'
 import {
   isSelfRemoval,
@@ -37,7 +38,11 @@ import type { ContractSet } from '@/lib/env'
 import { explainSmartAccountError, truncateAddress } from '@/lib/format'
 import { describeReceipt } from '@/lib/receipt'
 import { loadSignerId, simulateWriteOperation } from '@/lib/stellarClient'
-import { computeWeakestRule, findAuthorizingPath } from '@/lib/treasurySecurity'
+import {
+  computeWeakestRule,
+  findAuthorizingPath,
+  isRuleLive,
+} from '@/lib/treasurySecurity'
 import {
   addContextRuleOperation,
   addSignerOperation,
@@ -80,6 +85,10 @@ export function SignersSection({
 
   const rulesQuery = useContextRules(wallet.address, contracts)
   const authorityQuery = useTreasuryAuthority(wallet.address, contracts)
+  // The ledger a rule's `valid_until` is compared with. Unknown while the
+  // snapshot loads, in which case no rule is treated as expired.
+  const currentLedger = useTreasurySnapshot(wallet.address, contracts).data
+    ?.latestLedger
   const rules = rulesQuery.data ?? []
   // add_signer's context_rule_id is a required contract argument, not a UI
   // convenience — there is no default rule, so the target rule must be an id
@@ -97,7 +106,11 @@ export function SignersSection({
   // the old "whichever context rule this wallet is registered under" -- which
   // rule it is, and what it requires, is the whole question when a write is
   // about to be rejected for needing co-signatures.
-  const authorizingPath = findAuthorizingPath(rules, wallet.address)
+  const authorizingPath = findAuthorizingPath(
+    rules,
+    wallet.address,
+    currentLedger
+  )
   // Every write in this section is a smart_account call authorized through one
   // of the wallet's own context rules. A wallet on none of them cannot sign any
   // of them, and `executeCustomAccountWrite` refuses outright ("Connected
@@ -131,6 +144,7 @@ export function SignersSection({
           ownerAddress: authorityQuery.data?.owner ?? null,
           targetRule: input.targetRule,
           allRules: rules,
+          currentLedger,
         }),
       }
     },
@@ -327,6 +341,12 @@ export function SignersSection({
                     Rule {rule.id} · {rule.name}
                   </strong>
                   <span className="flex items-center gap-2">
+                    {currentLedger !== undefined &&
+                    !isRuleLive(rule, currentLedger) ? (
+                      <span className="text-destructive text-xs">
+                        Expired (valid until ledger {rule.validUntil})
+                      </span>
+                    ) : null}
                     <span className="text-muted-foreground text-xs">
                       {rule.contextType}
                     </span>
@@ -359,13 +379,39 @@ export function SignersSection({
                     ? `ALL ${rule.signerCount} signer${rule.signerCount === 1 ? '' : 's'} required (no threshold set)`
                     : `Policy-gated (${rule.policyCount} polic${rule.policyCount === 1 ? 'y' : 'ies'} attached — exact threshold not readable here)`}
                 </span>
-                {rule.signerAddresses.length === 0 ? (
+                {rule.signers.length === 0 ? (
                   <p className="text-muted-foreground text-xs">
-                    No delegated signer addresses could be read for this rule.
+                    No signers could be read for this rule.
                   </p>
                 ) : (
                   <ul className="grid gap-2">
-                    {rule.signerAddresses.map((address, index) => {
+                    {rule.signers.map((signer, index) => {
+                      if (signer.kind === 'external') {
+                        // Listed so the rule's real membership is visible,
+                        // but not revocable here: removal resolves the
+                        // signer id from a Delegated address.
+                        return (
+                          <li
+                            key={`external:${signer.verifier}:${signer.keyHex}`}
+                            className="flex items-center gap-2 text-sm"
+                          >
+                            <KeyRound className="size-4" />
+                            <span
+                              className="text-xs"
+                              title={`Verifier ${signer.verifier}, key ${signer.keyHex}`}
+                            >
+                              External signer (verifier{' '}
+                              <code>{truncateAddress(signer.verifier)}</code>,
+                              key{' '}
+                              <code>
+                                {truncateAddress(signer.keyHex, 8, 8)}
+                              </code>
+                              )
+                            </span>
+                          </li>
+                        )
+                      }
+                      const { address } = signer
                       const block = signerRemovalBlock(rule, index)
                       const self = isSelfRemoval(rule, index, wallet.address)
                       return (
@@ -387,8 +433,9 @@ export function SignersSection({
                           {!canWrite ? null : block ? (
                             // Short label, full reason on hover -- see the
                             // rule-level block above. `index` comes from this
-                            // rule's own signer list, so the only reachable
-                            // reason here is the last-signer one.
+                            // rule's own signer list and External signers
+                            // return early, so the only reachable reason here
+                            // is the last-signer one.
                             <span
                               className="text-muted-foreground text-xs"
                               title={block}

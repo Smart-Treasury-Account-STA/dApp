@@ -14,14 +14,16 @@ import {
 
 import { Button } from '@/components/ui/button'
 import { NETWORK, STELLAR_CONFIG } from '@/config'
+import { AmountInput } from '@/features/treasury/components/amount-input'
 import {
   FormField,
   SectionHeader,
 } from '@/features/treasury/components/primitives'
+import { useAssetHolding, useAssetUnit } from '@/features/treasury/queries'
+import { assetUnitProblem, describeAmount } from '@/lib/amount'
 import { describeAssetReadiness, totalRequested } from '@/lib/assetHolding'
-import type { AssetHolding } from '@/lib/assetHolding'
 import type { ContractSet } from '@/lib/env'
-import { makeNonce } from '@/lib/format'
+import { makeNonce, truncateAddress } from '@/lib/format'
 import { describeReceipt } from '@/lib/receipt'
 import { simulationSourceAddress } from '@/lib/simulationSource'
 import {
@@ -34,25 +36,37 @@ import { signAuthEntry, signTransaction } from '@/lib/wallet'
 import type { PaymentDraft, SimulationResult, WalletState } from '@/types'
 
 export function PaymentSection({
-  assetHolding,
   contracts = STELLAR_CONFIG.contracts,
   draft,
   onDraftChange,
   onNotice,
   wallet,
 }: {
-  /** Null while loading or disconnected — an unknown holding never blocks. */
-  assetHolding: AssetHolding | null
   contracts?: ContractSet
   draft: PaymentDraft
   onDraftChange: Dispatch<SetStateAction<PaymentDraft>>
   onNotice: (notice: SimulationResult | null) => void
   wallet: WalletState
 }) {
+  // The treasury's holding of the asset this payment actually sends. Unknown
+  // (loading, disconnected, or an asset field still being typed) never
+  // blocks.
+  const assetHolding =
+    useAssetHolding(wallet.address, contracts, draft.asset).data ?? null
+  const unit = useAssetUnit(draft.asset)
   const readiness = assetHolding
-    ? describeAssetReadiness(assetHolding, totalRequested([draft.amount]))
+    ? describeAssetReadiness(assetHolding, totalRequested([draft.amount]), {
+        name: unit.label,
+        decimals:
+          unit.state.status === 'ready' ? unit.state.unit.decimals : undefined,
+      })
     : null
   const blocked = readiness && !readiness.ready ? readiness : null
+  // Nothing is signed on a guessed scale: without the asset's decimals, or
+  // with an amount the field could not read, the draft holds no amount.
+  const amountProblem =
+    assetUnitProblem(unit.state) ??
+    (draft.amount === '' ? 'Enter a valid amount first.' : null)
 
   const submitTransferMutation = useMutation({
     mutationFn: async () => {
@@ -76,8 +90,11 @@ export function PaymentSection({
         ok: true,
         pending: true,
         title: 'Wallet approval requested',
-        detail:
-          'Approve the SmartAccount authorization entry, then approve the prepared transaction envelope.',
+        detail: `Sending ${
+          unit.state.status === 'ready'
+            ? describeAmount(BigInt(draft.amount), unit.state.unit)
+            : `${draft.amount} units`
+        } to ${truncateAddress(draft.destination)}. Approve the SmartAccount authorization entry, then approve the prepared transaction envelope.`,
       })
     },
     onSuccess: (receipt) => {
@@ -85,6 +102,10 @@ export function PaymentSection({
         describeReceipt(receipt, {
           confirmedTitle: 'Payment confirmed',
           submittedTitle: 'Payment submitted',
+          amountUnit:
+            unit.state.status === 'ready'
+              ? { assetId: draft.asset, unit: unit.state.unit }
+              : undefined,
         })
       )
       onDraftChange((current) => ({ ...current, nonce: makeNonce() }))
@@ -154,7 +175,9 @@ export function PaymentSection({
         value={draft.destination}
       />
       <div className="grid grid-cols-2 gap-3 max-sm:grid-cols-1">
-        <FormField
+        <AmountInput
+          assetId={draft.asset}
+          defaultText="0.5"
           label="Amount"
           onChange={(amount) =>
             onDraftChange((current) => ({ ...current, amount }))
@@ -218,10 +241,11 @@ export function PaymentSection({
           disabled={
             !wallet.connected ||
             submitTransferMutation.isPending ||
-            blocked !== null
+            blocked !== null ||
+            amountProblem !== null
           }
           onClick={() => submitTransferMutation.mutate()}
-          title={blocked?.message}
+          title={amountProblem ?? blocked?.message}
         >
           {submitTransferMutation.isPending ? (
             <Loader2 className="animate-spin" size={18} />

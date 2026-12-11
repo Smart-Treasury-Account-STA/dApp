@@ -81,11 +81,7 @@ describe('collectWriteWarnings — destructive policy changes', () => {
 
   it('warns when an asset is being disabled', () => {
     const warnings = collectWriteWarnings(
-      setAssetRuleOperation({
-        asset: ASSET,
-        enabled: false,
-        maxSingleTransfer: '0',
-      }),
+      setAssetRuleOperation({ asset: ASSET, enabled: false }),
       context
     )
 
@@ -142,11 +138,16 @@ describe('collectWriteWarnings — authority mismatch', () => {
 })
 
 function rule(overrides: Partial<ContextRule> & { id: number }): ContextRule {
+  const signerAddresses = overrides.signerAddresses ?? ['GEXISTING']
   return {
     name: `rule-${overrides.id}`,
     contextType: 'Default',
     signerCount: 1,
-    signerAddresses: ['GEXISTING'],
+    signerAddresses,
+    signers: signerAddresses.map((address) => ({
+      kind: 'delegated' as const,
+      address,
+    })),
     policyCount: 0,
     ...overrides,
   }
@@ -214,10 +215,10 @@ describe('collectWriteWarnings — unanimous-signer trap', () => {
   })
 
   it('does not fail open when signerAddresses is empty but signerCount says the rule already has a signer', () => {
-    // signerAddresses is a best-effort regex scrape that misses non-`G`
-    // signers (e.g. Signer::Delegated(C...)); signerCount is the
-    // contract-enforced source of truth. The trap must fire on signerCount
-    // even when the address list came back empty.
+    // signerAddresses holds only decoded Delegated signers (none for a rule
+    // of External signers); signerCount is the contract-enforced source of
+    // truth. The trap must fire on signerCount even when the address list
+    // came back empty.
     const targetRule = rule({ id: 0, signerCount: 1, signerAddresses: [] })
     const warnings = collectWriteWarnings(
       addSignerOperation({ contextRuleId: 0, signerAddress: OTHER }),
@@ -249,6 +250,32 @@ describe('collectWriteWarnings — the rule this wallet will authorize through',
     const warnings = collectWriteWarnings(
       removeSignerOperation({ contextRuleId: 1, signerId: 1 }),
       { ...context, allRules }
+    )
+
+    expect(warnings).toContainEqual(
+      expect.objectContaining({
+        severity: 'block',
+        message: expect.stringMatching(/one signature/i),
+      })
+    )
+  })
+
+  it('does not count an expired rule as a way this wallet can sign alone', () => {
+    // Rule 1 would let OWNER sign alone, but its valid_until ledger is
+    // behind, so the contract refuses it: only the two-signer rule is left.
+    const allRules = [
+      rule({ id: 0, signerCount: 2, signerAddresses: [OWNER, OTHER] }),
+      rule({
+        id: 1,
+        signerCount: 1,
+        signerAddresses: [OWNER],
+        validUntil: 499,
+      }),
+    ]
+
+    const warnings = collectWriteWarnings(
+      removeSignerOperation({ contextRuleId: 0, signerId: 1 }),
+      { ...context, allRules, currentLedger: 500 }
     )
 
     expect(warnings).toContainEqual(

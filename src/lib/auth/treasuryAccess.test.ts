@@ -9,8 +9,10 @@ const CO_SIGNER = 'GDU3LDGZOCJIB6MIKQWK5AICFFEWVC2FJ2BDEVXG37XXSKWIZ7OXVCAS'
 const STRANGER = 'GAK3XILRBYBMBOCZMSLL2CLR6WPQLEIOC6ZCYYPTE4OIAX3PCFFO2YMU'
 
 const loadContextRulesMock = vi.hoisted(() => vi.fn())
+const getLatestLedgerMock = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/stellarClient', () => ({
   loadContextRules: loadContextRulesMock,
+  getLatestLedger: getLatestLedgerMock,
 }))
 vi.mock('@/config', () => ({
   STELLAR_CONFIG: {
@@ -22,12 +24,17 @@ vi.mock('@/config', () => ({
 const { loadTreasurySigners } = await import('@/lib/auth/treasuryAccess')
 
 function rule(overrides: Partial<ContextRule>): ContextRule {
+  const signerAddresses = overrides.signerAddresses ?? [OWNER]
   return {
     id: 0,
     name: 'root',
     contextType: 'Default',
     signerCount: 1,
-    signerAddresses: [OWNER],
+    signerAddresses,
+    signers: signerAddresses.map((address) => ({
+      kind: 'delegated' as const,
+      address,
+    })),
     policyCount: 0,
     ...overrides,
   }
@@ -86,6 +93,43 @@ describe('loadTreasurySigners', () => {
     expect((await loadTreasurySigners(contracts, 2_000)).has(CO_SIGNER)).toBe(
       true
     )
+  })
+
+  // `valid_until` is a ledger sequence (OZ stellar-accounts storage.rs), and
+  // get_validated_context_by_id rejects a rule only once
+  // `valid_until < ledger.sequence()`. Mainnet ledgers are around 65 million;
+  // Unix seconds are around 1.7 billion, so comparing against the clock read
+  // every live rule as long expired.
+  const LEDGER = 65_000_000
+
+  it('compares valid_until with the current ledger read from the network', async () => {
+    getLatestLedgerMock.mockResolvedValue(LEDGER)
+    loadContextRulesMock.mockResolvedValue([
+      rule({ signerAddresses: [CO_SIGNER], validUntil: LEDGER + 100 }),
+    ])
+    expect((await loadTreasurySigners(contracts)).has(CO_SIGNER)).toBe(true)
+  })
+
+  it('drops a rule whose last valid ledger is already behind', async () => {
+    getLatestLedgerMock.mockResolvedValue(LEDGER)
+    loadContextRulesMock.mockResolvedValue([
+      rule({ signerAddresses: [CO_SIGNER], validUntil: LEDGER - 1 }),
+    ])
+    expect((await loadTreasurySigners(contracts)).size).toBe(0)
+  })
+
+  it('keeps a rule on its last valid ledger, as the contract does', async () => {
+    getLatestLedgerMock.mockResolvedValue(LEDGER)
+    loadContextRulesMock.mockResolvedValue([
+      rule({ signerAddresses: [CO_SIGNER], validUntil: LEDGER }),
+    ])
+    expect((await loadTreasurySigners(contracts)).has(CO_SIGNER)).toBe(true)
+  })
+
+  it('does not read the ledger when no rule carries an expiry', async () => {
+    loadContextRulesMock.mockResolvedValue([rule({})])
+    await loadTreasurySigners(contracts)
+    expect(getLatestLedgerMock).not.toHaveBeenCalled()
   })
 
   it('returns an empty set rather than everyone when there are no rules', async () => {

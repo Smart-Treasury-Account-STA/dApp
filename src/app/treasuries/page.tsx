@@ -8,6 +8,7 @@ import { LogOut, Plus, ShieldCheck, Wallet as WalletIcon } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
+import { WalletNetworkBanner } from '@/components/wallet-network-banner'
 import { STELLAR_CONFIG } from '@/config'
 import { useMyTreasuries } from '@/features/treasury/queries'
 import {
@@ -176,6 +177,8 @@ export default function TreasuriesPage() {
           </Button>
         )}
       </header>
+
+      <WalletNetworkBanner />
 
       {!wallet.connected ? (
         <div className="bg-card text-muted-foreground grid min-h-40 place-items-center rounded-lg border border-dashed p-6 text-center text-sm">
