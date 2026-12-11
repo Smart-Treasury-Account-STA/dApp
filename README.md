@@ -1,6 +1,6 @@
-# Smart Treasury Account Testnet dApp
+# Smart Treasury Account dApp
 
-Operator console for the Smart Treasury Account V1 deployment on Stellar testnet. The app is built for Tranche 2: wallet connection, treasury status inspection, policy preflight, nonce checks, payment simulation, scheduled-payment preparation, protected relayer queueing, and scheduled relayer execution.
+Console for Smart Treasury Account treasuries on Stellar mainnet, served at `https://smarttreasury.io/app`. The same code runs the testnet deployment at `https://testnet.smarttreasury.io/app`; only the environment differs. It covers wallet connection, treasury deployment through the published `account_factory`, status inspection, signers and context rules, policy preflight, nonce checks, payment and split simulation and submission, scheduled payments, guardians, and the relayer that executes scheduled payments.
 
 The contract integration model follows the Smart Treasury Account contract specification and the deployment record published by the contract repository.
 
@@ -16,9 +16,9 @@ Operator-facing documentation ships with the production release and will live in
 
 ## Prerequisites
 
-- Node.js LTS
-- pnpm 9+
-- Freighter or xBull configured for Stellar testnet
+- Node.js 24 (what CI runs)
+- pnpm 11 (pinned in `packageManager`)
+- A Stellar wallet supported by Stellar Wallets Kit (Freighter, xBull, Albedo, Lobstr, Rabet, Hana, Klever), set to the same network as the deployment you use
 
 ## Installation
 
@@ -37,10 +37,14 @@ Open `http://localhost:3000/app`. The app is built with `basePath: "/app"` (see 
 ## Validation
 
 ```bash
+pnpm format:check
 pnpm lint
 pnpm typecheck
+pnpm test
 pnpm build
 ```
+
+CI runs the same gate, plus `pnpm audit --prod --audit-level=high` once the dependency-audit change is merged.
 
 ## Relayer Runner
 
@@ -74,9 +78,12 @@ A run polls each submitted transaction for up to about three minutes. Leave `Ups
 
 ## Environment Variables
 
-Copy `.env.example` to `.env.local` when overriding deployment defaults.
+Copy one of the two examples to `.env.local`:
 
-All variables currently used by the browser are public Stellar testnet values:
+- `.env.mainnet.example`: mainnet, with the published contract addresses (`docs/MAINNET_DEPLOYMENT.md` in the smart-contracts repo, and `MAINNET_CONTRACTS` in `sta-sdk`).
+- `.env.example`: testnet.
+
+The variables are the same for both networks. The browser reads only public values:
 
 - `NEXT_PUBLIC_STELLAR_RPC_URL`
 - `NEXT_PUBLIC_STELLAR_NETWORK_PASSPHRASE`
@@ -88,6 +95,11 @@ All variables currently used by the browser are public Stellar testnet values:
 - `NEXT_PUBLIC_SPLIT_ADAPTER_ID`
 - `NEXT_PUBLIC_DEFAULT_ASSET_CONTRACT_ID`
 - `NEXT_PUBLIC_DEFAULT_DESTINATION`
+- `NEXT_PUBLIC_STELLAR_EXPLORER_URL`
+- `NEXT_PUBLIC_ACCOUNT_FACTORY_ID`
+- `NEXT_PUBLIC_RELAYER_EXECUTOR_ADDRESS`
+
+The mainnet default treasury (`CDTE6DBM…`) is the factory's example treasury. Its owner key is not confidential, so it is for integration testing only and must never hold value.
 
 Do not add relayer executor keys, wallet seeds, or RPC secrets to `NEXT_PUBLIC_*` variables.
 
@@ -96,6 +108,8 @@ Server-only relayer variables:
 - `RELAYER_EXECUTOR_SECRET`: Stellar secret key for the plain executor account configured in `intent_registry`.
 - `RELAYER_ADMIN_TOKEN`: the operator credential, sent as `x-relayer-token` by `pnpm relayer:run` and accepted on every relayer endpoint; also the server secret that signs wallet challenges and session cookies. Users never hold it: queue and execute are authorized by a wallet session instead.
 - `RELAYER_APP_URL`: app base URL used by `pnpm relayer:run`, including the `/app` base path (`https://smarttreasury.io/app` in production).
+- `AUTH_ALLOWED_HOSTS`: comma-separated hosts for wallet sign-in; the first one is the host printed in the message users sign (`smarttreasury.io,sta-dapp.vercel.app` on mainnet). Never taken from the request. Required in production.
+- `DATABASE_URL`: the Neon branch for this environment (`mainnet` in production, `testnet` for the testnet deployment).
 - `QSTASH_CURRENT_SIGNING_KEY`, `QSTASH_NEXT_SIGNING_KEY`: optional, QStash signing keys that let a schedule call the run endpoint (see above).
 - `QSTASH_RELAYER_RUN_URL`: optional, the exact destination the QStash schedule was registered with; signatures for any other URL are refused.
 
@@ -148,6 +162,8 @@ fails in CI rather than in production.
 
 ## Deployment
 
-Deploy to Vercel by default. Configure the same environment variables in Vercel project settings for preview and production deployments.
+Deploy to Vercel. `main` is mainnet (Vercel Production), `testnet` is testnet (Vercel Preview); configure each environment's variables in the Vercel project settings.
+
+Migrations are not applied on deploy. When a release carries one, run `pnpm db:migrate` against the Neon `testnet` branch, then `mainnet`, before deploying it.
 
 Production is reached through the marketing site (`org/marketing`), which owns `smarttreasury.io` and rewrites `/app/*` to this project's Vercel origin. That proxy needs the production deployment to be reachable without Vercel Deployment Protection, or with a protection bypass configured on the marketing side.
