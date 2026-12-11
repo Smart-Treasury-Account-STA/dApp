@@ -53,6 +53,10 @@ import {
   validateSplitDraft,
 } from '@/features/treasury/drafts'
 import type { AssetHolding } from '@/lib/assetHolding'
+import {
+  assertSourceAccountAuthIsRootOnly,
+  assertUserAuthWithin,
+} from '@/lib/authScope'
 import type { ContractSet } from '@/lib/env'
 import { describeSimulationFailure } from '@/lib/format'
 import type { LedgerClock } from '@/lib/ledgerClock'
@@ -400,6 +404,26 @@ async function selectRuleForWallet(
 }
 
 /**
+ * The contracts a custom-account write may ask the wallet to authorize
+ * anything on: the treasury's six, plus whatever asset the payment moves.
+ * `authScope.assertUserAuthWithin` refuses the rest (review F3).
+ */
+function treasuryAuthScope(
+  contracts: ContractSet,
+  extra: string[] = []
+): ReadonlySet<string> {
+  return new Set([
+    contracts.smartAccount,
+    contracts.policyEngine,
+    contracts.intentRegistry,
+    contracts.recoveryManager,
+    contracts.transferAdapter,
+    contracts.splitAdapter,
+    ...extra,
+  ])
+}
+
+/**
  * Signs and submits any `smart_account` entrypoint the wallet authorizes
  * as a delegated signer -- the generic path for signer, rule and guardian
  * writes, which the SDK has no dedicated `prepare*` for. Built from the
@@ -463,6 +487,7 @@ export async function signAndSubmitContractInvocation({
     .build()
 
   const prepared = await server.prepareTransaction(tx)
+  assertUserAuthWithin(prepared, wallet.address, treasuryAuthScope(contracts))
   const signedTxXdr = await signEnvelope(wallet, prepared.toXDR())
 
   return submitSignedTransaction(
@@ -480,7 +505,8 @@ export async function signAndSubmitContractInvocation({
 async function submitPreparedByWallet(
   wallet: WalletSigning,
   contracts: ContractSet,
-  prepare: (opts: PrepareOptions) => Promise<Transaction>
+  prepare: (opts: PrepareOptions) => Promise<Transaction>,
+  paymentAssets: string[] = []
 ): Promise<TransactionReceipt> {
   const matchedRule = await selectRuleForWallet(
     wallet.address,
@@ -494,6 +520,11 @@ async function submitPreparedByWallet(
     sign: walletSigningCallback(wallet),
     contextRuleIds: [matchedRule.id],
   })
+  assertUserAuthWithin(
+    prepared,
+    wallet.address,
+    treasuryAuthScope(contracts, paymentAssets)
+  )
   const signedTxXdr = await signEnvelope(wallet, prepared.toXDR())
   return submitSignedTransaction(
     new Transaction(signedTxXdr, STELLAR_CONFIG.networkPassphrase)
@@ -771,6 +802,13 @@ export function simulatePolicyProbe(
  * transaction source. This is the plain `Address::require_auth()` model that
  * `policy_engine` uses — no SmartAccount AuthPayload is involved, so the
  * wallet signs the prepared envelope rather than an authorization entry.
+ *
+ * That envelope signature covers every node of the source-account
+ * authorization the simulation recorded, so the prepared transaction must
+ * authorize this one call and nothing under it
+ * (`assertSourceAccountAuthIsRootOnly`, review F3). Every caller -- the
+ * `source-account` writes in `treasuryWrites.ts` -- is a leaf
+ * `ensure_admin` call on the published contracts.
  */
 export async function submitAsSourceAccount({
   args,
@@ -794,6 +832,7 @@ export async function submitAsSourceAccount({
     .build()
 
   const prepared = await server.prepareTransaction(tx)
+  assertSourceAccountAuthIsRootOnly(prepared, contractId, functionName)
   const signedTxXdr = await signEnvelope(wallet, prepared.toXDR())
 
   return submitSignedTransaction(
@@ -816,8 +855,11 @@ export async function approveAndSubmitTransfer(
     throw new Error('Nonce has already been used.')
   }
 
-  return submitPreparedByWallet(wallet, contracts, (opts) =>
-    prepareTransferPayment(opts, transferPaymentArgs(draft))
+  return submitPreparedByWallet(
+    wallet,
+    contracts,
+    (opts) => prepareTransferPayment(opts, transferPaymentArgs(draft)),
+    [draft.asset]
   )
 }
 
@@ -858,8 +900,12 @@ export async function approveAndSubmitSchedule(
     throw new ScheduledIntentExistsError(draft.intentId)
   }
 
-  return submitPreparedByWallet(wallet, contracts, (opts) =>
-    prepareScheduledPayment(opts, scheduledIntentArgs(draft, contracts))
+  return submitPreparedByWallet(
+    wallet,
+    contracts,
+    (opts) =>
+      prepareScheduledPayment(opts, scheduledIntentArgs(draft, contracts)),
+    [draft.asset]
   )
 }
 
@@ -882,8 +928,11 @@ export async function approveAndSubmitSplit(
     throw new Error('Nonce has already been used.')
   }
 
-  return submitPreparedByWallet(wallet, contracts, (opts) =>
-    prepareSplitPayment(opts, splitPaymentArgs(draft))
+  return submitPreparedByWallet(
+    wallet,
+    contracts,
+    (opts) => prepareSplitPayment(opts, splitPaymentArgs(draft)),
+    [draft.asset]
   )
 }
 

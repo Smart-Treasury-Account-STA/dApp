@@ -16,6 +16,7 @@ import {
 } from 'sta-sdk'
 
 import { STELLAR_CONFIG } from '@/config'
+import { assertFactoryUnchanged } from '@/lib/factoryCheck'
 import {
   getServer,
   invokeContractOperation,
@@ -125,11 +126,16 @@ function decodeDeployedAccount(value: unknown): DeployedAccountResult {
  * node instead of once. This is unrelated to smart_account's custom
  * AuthPayload machinery: it doesn't exist yet at deploy time, and `caller`
  * here is an ordinary wallet key the whole way through.
+ *
+ * Before any of that, the factory is checked against the published pins
+ * (`assertFactoryUnchanged`, review F4): its admin can repoint the code it
+ * deploys. The deployed instances are checked again at registration.
  */
 export async function deployAccount(
   wallet: WalletSigning
 ): Promise<DeployAccountResult> {
   const { accountFactoryId, relayerExecutorAddress } = requireFactoryConfig()
+  await assertFactoryUnchanged(accountFactoryId, wallet.address)
   const server = getServer()
   const latestLedger = await server.getLatestLedger()
   const signatureExpirationLedger = latestLedger.sequence + 100

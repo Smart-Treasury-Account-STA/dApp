@@ -8,6 +8,11 @@ vi.mock('@/lib/stellarClient', () => ({
   loadSmartAccountLinks: loadSmartAccountLinksMock,
 }))
 
+const verifyTreasuryCodeMock = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/treasuryRegistry/verifyCode', () => ({
+  verifyTreasuryCode: verifyTreasuryCodeMock,
+}))
+
 const SMART_ACCOUNT_ID =
   'CD6GY4UUTNPW4TUV7LDL5SELN4BBHJG4KDDT3W6G23DY6XCGM75MULMQ'
 const OWNER = 'GCWFJKLE45TMVZS42TMIYKAORKGBWE74753YPOSCC5ESJR2G2UMBXBDB'
@@ -46,6 +51,8 @@ function record(overrides: Partial<TreasuryRecord> = {}): TreasuryRecord {
 
 beforeEach(() => {
   loadSmartAccountLinksMock.mockReset()
+  verifyTreasuryCodeMock.mockReset()
+  verifyTreasuryCodeMock.mockResolvedValue(undefined)
 })
 
 describe('verifyTreasuryRegistration', () => {
@@ -122,5 +129,37 @@ describe('verifyTreasuryRegistration', () => {
         record({ executorAddress: SOMEONE_ELSE, deployTxHash: 'b'.repeat(64) })
       )
     ).resolves.toBeUndefined()
+  })
+
+  // F3: a smart_account built from someone else's code can write whatever it
+  // likes into its own instance storage -- owner = victim, links = its own
+  // contracts -- and pass every comparison above. Only the executable hash
+  // cannot be forged.
+  it('checks the code of all six contracts once the links agree', async () => {
+    loadSmartAccountLinksMock.mockResolvedValue(links())
+
+    await verifyTreasuryRegistration(record())
+
+    expect(verifyTreasuryCodeMock).toHaveBeenCalledWith({
+      smartAccount: SMART_ACCOUNT_ID,
+      ...ONCHAIN,
+    })
+  })
+
+  it('rejects a self-consistent treasury whose code is not published', async () => {
+    loadSmartAccountLinksMock.mockResolvedValue(links())
+    const codeFailure = new Error('smart account runs forged code')
+    verifyTreasuryCodeMock.mockRejectedValue(codeFailure)
+
+    await expect(verifyTreasuryRegistration(record())).rejects.toBe(codeFailure)
+  })
+
+  it('does not read code for a claim the links already refuted', async () => {
+    loadSmartAccountLinksMock.mockResolvedValue(links({ owner: SOMEONE_ELSE }))
+
+    await expect(verifyTreasuryRegistration(record())).rejects.toThrow(
+      /could not be verified/i
+    )
+    expect(verifyTreasuryCodeMock).not.toHaveBeenCalled()
   })
 })

@@ -10,7 +10,10 @@ import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { STELLAR_CONFIG } from '@/config'
 import { useMyTreasuries } from '@/features/treasury/queries'
-import { registerTreasury } from '@/features/treasury/treasuryRegistryClient'
+import {
+  DeployedCodeMismatchError,
+  registerTreasury,
+} from '@/features/treasury/treasuryRegistryClient'
 import { deployAccount } from '@/lib/deployAccount'
 import { truncateAddress } from '@/lib/format'
 import type { CreateTreasuryInput } from '@/lib/treasuryRegistry/types'
@@ -59,6 +62,13 @@ export default function TreasuriesPage() {
       router.push(`/treasuries/${treasury.smartAccountId}`)
     },
     onError: (error, input) => {
+      if (error instanceof DeployedCodeMismatchError) {
+        // Retrying cannot help: the code is what it is.
+        toast.error('Do not fund this treasury', {
+          description: error.message,
+        })
+        return
+      }
       toast.error('Registration failed', {
         description: error instanceof Error ? error.message : String(error),
         action: {
@@ -84,6 +94,9 @@ export default function TreasuriesPage() {
       try {
         return await registerTreasury(input)
       } catch (error) {
+        // F4 post-deploy check: registration verifies the deployed code. A
+        // mismatch is not a registration hiccup to retry.
+        if (error instanceof DeployedCodeMismatchError) throw error
         throw new RegistrationFailedAfterDeployError(input, error)
       }
     },
@@ -103,6 +116,12 @@ export default function TreasuriesPage() {
       router.push(`/treasuries/${treasury.smartAccountId}`)
     },
     onError: (error) => {
+      if (error instanceof DeployedCodeMismatchError) {
+        toast.error('Do not fund this treasury', {
+          description: error.message,
+        })
+        return
+      }
       if (error instanceof RegistrationFailedAfterDeployError) {
         toast.error('Deployed, but registration failed', {
           description: `${truncateAddress(error.input.smartAccountId)} exists on-chain — retry registering it rather than deploying again.`,

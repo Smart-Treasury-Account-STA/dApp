@@ -10,6 +10,7 @@ import {
 } from '@/lib/treasuryRegistry/store'
 import type { CreateTreasuryInput } from '@/lib/treasuryRegistry/types'
 import { verifyTreasuryRegistration } from '@/lib/treasuryRegistry/verify'
+import { TreasuryCodeError } from '@/lib/treasuryRegistry/verifyCode'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -48,7 +49,10 @@ export async function GET(request: Request) {
  * Anyone can submit a registration claim, but it's only persisted once every
  * address in it -- owner, policy engine, intent registry, recovery manager
  * and both adapters -- matches what the smart_account's own instance storage
- * says it is wired to, which only a real deployment could produce.
+ * says it is wired to, which only a real deployment could produce -- and
+ * all six run published code (`verifyTreasuryCode`). A code refusal carries
+ * `codeMismatch: true` when some contract runs unpublished code, so the
+ * deploy screen can tell its user not to fund what was just deployed.
  */
 export async function POST(request: Request) {
   try {
@@ -73,6 +77,12 @@ export async function POST(request: Request) {
   } catch (error) {
     if (error instanceof TreasuryConflictError) {
       return NextResponse.json({ error: error.message }, { status: 409 })
+    }
+    if (error instanceof TreasuryCodeError) {
+      return NextResponse.json(
+        { error: error.message, codeMismatch: error.mismatched.length > 0 },
+        { status: 403 }
+      )
     }
     const message = error instanceof Error ? error.message : String(error)
     const status = message.includes('could not be verified') ? 403 : 400

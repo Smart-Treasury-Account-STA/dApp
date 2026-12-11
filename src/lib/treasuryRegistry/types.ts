@@ -1,3 +1,4 @@
+import type { TreasuryRole } from '@/lib/contractPins'
 import type { ContractSet } from '@/lib/env'
 
 export type TreasuryRecord = {
@@ -46,5 +47,20 @@ export function toContractSet(
     transferAdapter: record.transferAdapterId,
     splitAdapter: record.splitAdapterId,
     defaultAsset,
+  }
+}
+
+/** The six contract ids of a stored record, keyed by role, as the code
+ * check (`verifyTreasuryCode`) takes them. */
+export function toTreasuryLinks(
+  record: TreasuryRecord
+): Record<TreasuryRole, string> {
+  return {
+    smartAccount: record.smartAccountId,
+    policyEngine: record.policyEngineId,
+    intentRegistry: record.intentRegistryId,
+    recoveryManager: record.recoveryManagerId,
+    transferAdapter: record.transferAdapterId,
+    splitAdapter: record.splitAdapterId,
   }
 }

@@ -105,6 +105,9 @@ const stellarClientMocks = vi.hoisted(() => ({
 
 vi.mock('@/lib/stellarClient', () => stellarClientMocks)
 
+const assertFactoryUnchanged = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/factoryCheck', () => ({ assertFactoryUnchanged }))
+
 const {
   submitSignedTransaction: submitSignedTransactionMock,
   invokeContractOperation: invokeContractOperationMock,
@@ -122,6 +125,7 @@ function invocation(tag: string) {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  assertFactoryUnchanged.mockResolvedValue(undefined)
   stellarConfig.accountFactoryId = ACCOUNT_FACTORY_ID
   stellarConfig.relayerExecutorAddress = RELAYER_EXECUTOR_ADDRESS
   serverMethods.getLatestLedger.mockResolvedValue({ sequence: 1000 })
@@ -179,6 +183,33 @@ describe('deployAccount — configuration guard', () => {
       /RELAYER_EXECUTOR_ADDRESS/
     )
     expect(serverMethods.getLatestLedger).not.toHaveBeenCalled()
+  })
+})
+
+describe('deployAccount — factory pre-check (F4)', () => {
+  it('checks the configured factory against the pins, as the connected wallet', async () => {
+    selectAllInvocationsForAddressMock.mockReturnValue([])
+
+    await deployAccount(wallet)
+
+    expect(assertFactoryUnchanged).toHaveBeenCalledWith(
+      ACCOUNT_FACTORY_ID,
+      WALLET_ADDRESS
+    )
+  })
+
+  it('stops before simulating, signing or submitting anything when the factory changed', async () => {
+    assertFactoryUnchanged.mockRejectedValue(
+      new Error('Factory code changed since publication — deployment stopped.')
+    )
+
+    await expect(deployAccount(wallet)).rejects.toThrow(
+      'Factory code changed since publication — deployment stopped.'
+    )
+    expect(serverMethods.simulateTransaction).not.toHaveBeenCalled()
+    expect(buildClassicAuthEntryMock).not.toHaveBeenCalled()
+    expect(wallet.signTransaction).not.toHaveBeenCalled()
+    expect(submitSignedTransactionMock).not.toHaveBeenCalled()
   })
 })
 

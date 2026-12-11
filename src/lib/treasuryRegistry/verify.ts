@@ -1,6 +1,8 @@
 import { loadSmartAccountLinks } from '@/lib/stellarClient'
 import type { SmartAccountLinks } from '@/lib/stellarClient'
+import { toTreasuryLinks } from '@/lib/treasuryRegistry/types'
 import type { TreasuryRecord } from '@/lib/treasuryRegistry/types'
+import { verifyTreasuryCode } from '@/lib/treasuryRegistry/verifyCode'
 
 /** Claimed field -> the instance-storage field it must equal. `executorAddress`
  * and `deployTxHash` are deliberately absent; see the doc comment below. */
@@ -48,6 +50,13 @@ const CHECKED_FIELDS: Array<{
  * actually wired to. A fabricated claim no longer needs to lose a race to be
  * rejected; it is simply false.
  *
+ * Storage alone is still not proof (review F3): a `smart_account` built from
+ * an attacker's code can write any owner and any links it likes into its own
+ * storage and pass every comparison. So once the links agree, the executable
+ * WASM hash of all six contracts is checked against the published pins
+ * (`verifyTreasuryCode`, which throws a `TreasuryCodeError`). After a deploy
+ * this is also the check on the freshly deployed instances (F4).
+ *
  * Two fields stay unverified, on purpose:
  *
  * - `executorAddress` lives in the intent_registry's storage, not the smart
@@ -81,4 +90,6 @@ export async function verifyTreasuryRegistration(
       `Treasury registration could not be verified for ${record.smartAccountId}: ${mismatches.join('; ')}.`
     )
   }
+
+  await verifyTreasuryCode(toTreasuryLinks(record))
 }
