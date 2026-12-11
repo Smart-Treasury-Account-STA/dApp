@@ -210,10 +210,15 @@ Treasury `CAAIQLZP…OXSC3` was deployed and operated from the production consol
 
 - **Tests:** 422 in 38 files (relayer executor, store, lease, QStash verification, wallet proof, env validation, network label, …).
 - **CI** on `ddffe06` ([run 34548297439][dapp-ci]) runs format check, lint, typecheck, tests, and a production build with the environment pulled from Vercel: green.
-- **Dependencies:** `pnpm audit` reports no known vulnerabilities since the dependency update merged into `main` after `ddffe06`:
-  - Next.js 16.3.4;
-  - the wallet kit's Trezor, Ledger, WalletConnect and HOT Wallet SDKs (NEAR, Solana), which the app never offered or has patched out, are not installed;
-  - the remaining transitive fixes are pinned by `overrides` in `pnpm-workspace.yaml` (details in the [developer guide][dapp-dev-guide], §2.1).
+- **Dependencies:** the claim made here on 2026-09-11, that `pnpm audit` reported no known vulnerabilities, stopped being true once new advisories were published. On 2026-12-01 `main` (Next.js 16.3.4) showed 54 advisories, 4 of them critical: three remote-code-execution issues in Next.js and one in `cross-spawn`, a development-only dependency. The dependency update that followed brings this to 1 moderate advisory in a development-only package and none in production dependencies:
+  - Next.js 16.4.6;
+  - `@stellar/stellar-sdk` 16.4.1, which mainnet's protocol 30 requires anyway, and which brings a patched `axios`;
+  - `source-map-js` and `smol-toml` raised through `overrides`;
+  - the development tooling (ESLint, Prettier, Vitest) on patched releases;
+  - the wallet kit's Trezor, Ledger, WalletConnect and HOT Wallet SDKs (NEAR, Solana), which the app never offered or has patched out, are still not installed;
+  - transitive fixes are pinned by `overrides` in `pnpm-workspace.yaml` (details in the [developer guide][dapp-dev-guide], §2.1).
+
+  CI now runs `pnpm audit --prod --audit-level=high` on every push and pull request, so a new high or critical advisory in a production dependency fails the build instead of going unnoticed.
 
 ### Scope notes — not yet complete, stated publicly
 

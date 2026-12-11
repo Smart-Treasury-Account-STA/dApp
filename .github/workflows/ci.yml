@@ -37,6 +37,12 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # Fails on any high or critical advisory in what ships to production.
+      # Development-only advisories (ESLint, Vitest, drizzle-kit) still show
+      # in a local `pnpm audit` but do not reach the deployed bundle.
+      - name: Audit production dependencies
+        run: pnpm audit --prod --audit-level=high
+
       # The pre-commit hook (simple-git-hooks + lint-staged) formats staged
       # files locally, but it can be bypassed with `git commit --no-verify`
       # and never runs for edits made through the GitHub web UI. This is the
