@@ -1,15 +1,24 @@
+import { Keypair } from '@stellar/stellar-sdk'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { sendRelayerAlert } from '@/lib/relayer/alerts'
 import {
+  enqueueRelayerJob,
   executeRelayerJob,
   executeRelayerJobById,
   readQueueableScheduledIntent,
   runDueRelayerJobs,
 } from '@/lib/relayer/executor'
+import { readExecutorBalanceXlm } from '@/lib/relayer/executorBalance'
 import { EXECUTING_LEASE_MS } from '@/lib/relayer/jobStatus'
+import { RelayerConfigError } from '@/lib/relayer/limits'
+import { readIntentRegistryExecutor } from '@/lib/relayer/registryExecutor'
+import { dueLedgerFor } from '@/lib/relayer/schedule'
 import {
+  countActiveRelayerJobsForTreasury,
+  createRelayerJob,
   getRelayerJob,
-  listRelayerJobs,
+  listActiveRelayerJobs,
   tryUpdateRelayerJob,
   updateRelayerJob,
 } from '@/lib/relayer/store'
@@ -81,11 +90,26 @@ vi.mock('@stellar/stellar-sdk', async (importOriginal) => {
 })
 
 vi.mock('@/lib/relayer/store', () => ({
+  countActiveRelayerJobsForTreasury: vi.fn(),
+  createRelayerJob: vi.fn(),
   getRelayerJob: vi.fn(),
-  listRelayerJobs: vi.fn(),
+  listActiveRelayerJobs: vi.fn(),
   tryUpdateRelayerJob: vi.fn(),
   updateRelayerJob: vi.fn(),
 }))
+
+vi.mock('@/lib/relayer/registryExecutor', () => ({
+  readIntentRegistryExecutor: vi.fn(),
+}))
+const readIntentRegistryExecutorMock = vi.mocked(readIntentRegistryExecutor)
+vi.mock('@/lib/relayer/executorBalance', () => ({
+  readExecutorBalanceXlm: vi.fn(),
+}))
+vi.mock('@/lib/relayer/alerts', () => ({ sendRelayerAlert: vi.fn() }))
+const readExecutorBalanceMock = vi.mocked(readExecutorBalanceXlm)
+const sendRelayerAlertMock = vi.mocked(sendRelayerAlert)
+const countActiveJobsMock = vi.mocked(countActiveRelayerJobsForTreasury)
+const createRelayerJobMock = vi.mocked(createRelayerJob)
 
 // The chain reads and the executor transaction are the SDK's; the executor
 // only decides what to do with their results. Mocked at that boundary.
@@ -123,7 +147,7 @@ const updateRelayerJobMock = vi.mocked(updateRelayerJob)
 const tryUpdateRelayerJobMock = vi.mocked(tryUpdateRelayerJob)
 const getRelayerJobMock = vi.mocked(getRelayerJob)
 const getTreasuryMock = vi.mocked(getTreasury)
-const listRelayerJobsMock = vi.mocked(listRelayerJobs)
+const listActiveRelayerJobsMock = vi.mocked(listActiveRelayerJobs)
 
 const INTENT_ID = 'a'.repeat(64)
 const TX_HASH =
@@ -146,6 +170,9 @@ function job(overrides: Partial<RelayerJobRecord> = {}): RelayerJobRecord {
     executionCount: 0,
     status: 'scheduled',
     note: 'Queued for executor-gated scheduled payment execution.',
+    intervalLedgers: 0,
+    nextDueLedger: 100,
+    consecutiveFailures: 0,
     createdAt: '2026-08-17T00:00:00.000Z',
     updatedAt: '2026-08-17T00:00:00.000Z',
     ...overrides,
@@ -176,6 +203,19 @@ function queueIntentReads(
 beforeEach(() => {
   process.env.RELAYER_EXECUTOR_SECRET = 'SEXECUTORSECRET'
   vi.clearAllMocks()
+  // clearAllMocks keeps queued `...Once` answers, so one a test left unread
+  // would answer the next test's first call. These doubles have no default
+  // implementation to lose.
+  for (const mock of [
+    ...Object.values(sdkMocks),
+    ...Object.values(serverMethods),
+  ]) {
+    mock.mockReset()
+  }
+  // Every treasury in these tests is wired to this relayer's executor.
+  readIntentRegistryExecutorMock.mockResolvedValue(EXECUTOR_PUBLIC_KEY)
+  readExecutorBalanceMock.mockResolvedValue(1000)
+  sendRelayerAlertMock.mockResolvedValue('logged')
   serverMethods.getFeeStats.mockResolvedValue({
     sorobanInclusionFee: { p99: '200' },
   })
@@ -542,6 +582,7 @@ describe('executeRelayerJob — recovering a run interrupted after submission', 
       async (_smartAccountId, _intentId, update) => update(interrupted)
     )
     serverMethods.getTransaction.mockResolvedValue({ status: 'SUCCESS' })
+    isChildExecutedMock.mockResolvedValueOnce(true)
 
     const result = await executeRelayerJob(interrupted)
 
@@ -565,6 +606,7 @@ describe('executeRelayerJob — recovering a run interrupted after submission', 
       async (_smartAccountId, _intentId, update) => update(interrupted)
     )
     serverMethods.getTransaction.mockResolvedValue({ status: 'SUCCESS' })
+    isChildExecutedMock.mockResolvedValueOnce(true)
 
     const result = await executeRelayerJob(interrupted)
 
@@ -780,6 +822,7 @@ describe('executeRelayerJob — one run per job at a time', () => {
         )
     )
     serverMethods.getTransaction.mockResolvedValue({ status: 'SUCCESS' })
+    isChildExecutedMock.mockResolvedValueOnce(true)
 
     const result = await executeRelayerJob(stale)
 
@@ -801,6 +844,318 @@ describe('executeRelayerJob — one run per job at a time', () => {
     const result = await executeRelayerJob(job())
 
     expect(result.childSequence).toBe(2)
+    expect(serverMethods.sendTransaction).not.toHaveBeenCalled()
+  })
+})
+
+/**
+ * A store double that keeps what was written, stamps `updatedAt` the way the
+ * real UPDATE's `now()` does, and logs every write. The plain doubles above
+ * answer each call from a fixed record, which cannot show what a sequence of
+ * runs does to one job.
+ */
+function statefulStore(initial: RelayerJobRecord) {
+  let current = initial
+  const writes: RelayerJobRecord[] = []
+  const write = (next: RelayerJobRecord) => {
+    current = { ...next, updatedAt: new Date().toISOString() }
+    writes.push(current)
+    return current
+  }
+  updateRelayerJobMock.mockImplementation(async (_s, _i, update) =>
+    write(update(current))
+  )
+  tryUpdateRelayerJobMock.mockImplementation(async (_s, _i, update) => {
+    const next = update(current)
+    return next === null
+      ? { job: current, applied: false }
+      : { job: write(next), applied: true }
+  })
+  getRelayerJobMock.mockImplementation(async () => current)
+  listActiveRelayerJobsMock.mockImplementation(async () => [current])
+  return { current: () => current, writes }
+}
+
+describe('executeRelayerJob — a recurring schedule pays each child once (F1)', () => {
+  // A two-child schedule, one interval apart.
+  const START = 1000
+  const INTERVAL = 1000
+  const HASH_1 = '1'.repeat(64)
+
+  /**
+   * The chain's side of a schedule: get_intent and is_child_executed answer
+   * from the children actually paid, and the contract refuses a child before
+   * its due ledger, as mark_child_executed does (ExecutionTooEarly, #3007);
+   * the SDK throws on that simulation error.
+   */
+  function chain(maxExecutions = 2) {
+    const executed = new Set<number>()
+    let ledger = START
+    let preparedChild = 0
+    readScheduledIntentMock.mockImplementation(async () => ({
+      cancelled: false,
+      start_ledger: START,
+      end_ledger: START + 5000,
+      interval_ledgers: INTERVAL,
+      max_executions: maxExecutions,
+      execution_count: executed.size,
+    }))
+    isChildExecutedMock.mockImplementation(
+      async (_net: unknown, _source: unknown, _id: unknown, child: number) =>
+        executed.has(child)
+    )
+    serverMethods.getLatestLedger.mockImplementation(async () => ({
+      sequence: ledger,
+    }))
+    prepareRelayerExecutionMock.mockImplementation(
+      async ({ childSequence }: { childSequence: number }) => {
+        if (ledger < dueLedgerFor(START, INTERVAL, childSequence)) {
+          throw new Error('HostError: Error(Contract, #3007)')
+        }
+        preparedChild = childSequence
+        return { sign: vi.fn() }
+      }
+    )
+    serverMethods.sendTransaction.mockImplementation(async () => {
+      executed.add(preparedChild)
+      return { status: 'PENDING', hash: HASH_1 }
+    })
+    serverMethods.getTransaction.mockResolvedValue({ status: 'SUCCESS' })
+    return {
+      setLedger: (sequence: number) => {
+        ledger = sequence
+      },
+      executed,
+    }
+  }
+
+  function schedule(overrides: Partial<RelayerJobRecord> = {}) {
+    return job({
+      startLedger: START,
+      endLedger: START + 5000,
+      maxExecutions: 2,
+      intervalLedgers: INTERVAL,
+      nextDueLedger: START,
+      ...overrides,
+    })
+  }
+
+  beforeEach(() => {
+    for (const mock of [
+      readScheduledIntentMock,
+      isChildExecutedMock,
+      prepareRelayerExecutionMock,
+      serverMethods.getLatestLedger,
+      serverMethods.sendTransaction,
+      serverMethods.getTransaction,
+    ]) {
+      mock.mockReset()
+    }
+    vi.useFakeTimers()
+  })
+
+  it('does not count child 1 twice when runs come before child 2 is due', async () => {
+    // The chain of events in the review: child 1 is paid; a minute later the
+    // run claims the job again, still holding child 1's hash; simulation is
+    // refused as too early and the job is stranded `executing`; once the
+    // lease expires, the next run settles child 1's hash as child 2's.
+    const { setLedger, executed } = chain()
+    const store = statefulStore(schedule())
+
+    const first = executeRelayerJob(store.current())
+    await vi.advanceTimersByTimeAsync(1500)
+    await first
+
+    setLedger(START + 10)
+    // Before the fix both of these threw ExecutionTooEarly; whatever they do
+    // now, the job is what this test judges.
+    await runDueRelayerJobs().catch(() => undefined)
+    await executeRelayerJob(store.current()).catch(() => undefined)
+
+    vi.setSystemTime(Date.now() + EXECUTING_LEASE_MS + 1000)
+    await runDueRelayerJobs().catch(() => undefined)
+
+    const final = store.current()
+    expect(final.executionCount).toBe(1)
+    expect(final.status).toBe('ready')
+    expect(final.childSequence).toBe(2)
+    expect(final.nextDueLedger).toBe(START + INTERVAL)
+    expect(final.txHash).toBeUndefined()
+    expect(serverMethods.sendTransaction).toHaveBeenCalledTimes(1)
+    expect([...executed]).toEqual([1])
+  })
+
+  it('records when the next child falls due once a child is paid', async () => {
+    chain()
+    const store = statefulStore(schedule())
+
+    const run = executeRelayerJob(store.current())
+    await vi.advanceTimersByTimeAsync(1500)
+    const result = await run
+
+    expect(result).toMatchObject({
+      status: 'ready',
+      childSequence: 2,
+      executionCount: 1,
+      nextDueLedger: START + INTERVAL,
+      txHash: HASH_1,
+    })
+  })
+
+  it('pays child 2 once its due ledger is reached', async () => {
+    const { setLedger, executed } = chain()
+    const store = statefulStore(schedule())
+
+    const first = executeRelayerJob(store.current())
+    await vi.advanceTimersByTimeAsync(1500)
+    await first
+    setLedger(START + INTERVAL)
+    const second = executeRelayerJob(store.current())
+    await vi.advanceTimersByTimeAsync(1500)
+    const result = await second
+
+    expect([...executed]).toEqual([1, 2])
+    expect(result.status).toBe('executed')
+    expect(result.executionCount).toBe(2)
+  })
+
+  it('leaves a job unread in the scheduled run while its next child is not due', async () => {
+    const { setLedger } = chain()
+    const store = statefulStore(
+      schedule({
+        status: 'ready',
+        childSequence: 2,
+        executionCount: 1,
+        nextDueLedger: START + INTERVAL,
+      })
+    )
+    setLedger(START + 10)
+
+    await runDueRelayerJobs()
+
+    expect(readScheduledIntentMock).not.toHaveBeenCalled()
+    expect(store.writes).toEqual([])
+  })
+
+  it("clears the previous child's hash in the claim, and releases the claim as failed when preparation throws", async () => {
+    // Not only "too early": any simulation refusal (a policy limit, an empty
+    // treasury) used to leave the job `executing` with the previous child's
+    // hash, for the next run to settle as this child's payment.
+    const { setLedger } = chain()
+    const store = statefulStore(
+      schedule({
+        status: 'ready',
+        childSequence: 2,
+        executionCount: 1,
+        nextDueLedger: START + INTERVAL,
+        txHash: HASH_1,
+      })
+    )
+    setLedger(START + INTERVAL)
+    prepareRelayerExecutionMock.mockRejectedValue(
+      new Error('Simulation failed: Error(Contract, #2004)')
+    )
+
+    const result = await executeRelayerJob(store.current())
+
+    const claim = store.writes.find((write) => write.status === 'executing')
+    expect(claim).toBeDefined()
+    expect(claim!.txHash).toBeUndefined()
+    expect(result).toMatchObject({
+      status: 'failed',
+      childSequence: 2,
+      executionCount: 1,
+    })
+    expect(result.note).toContain('Error(Contract, #2004)')
+    expect(result.txHash).toBeUndefined()
+    expect(serverMethods.sendTransaction).not.toHaveBeenCalled()
+  })
+
+  it('does not settle a hash whose child is not the one on chain — the row F1 left in production', async () => {
+    // `executing`, lease long expired, holding child 1's hash while working
+    // child 2, and written before the interval was stored.
+    const store = statefulStore(
+      schedule({
+        status: 'executing',
+        childSequence: 2,
+        executionCount: 1,
+        txHash: HASH_1,
+        intervalLedgers: 0,
+        nextDueLedger: null,
+      })
+    )
+    const { setLedger, executed } = chain()
+    executed.add(1)
+    setLedger(START + 10)
+
+    const result = await executeRelayerJob(store.current())
+
+    expect(result.executionCount).toBe(1)
+    expect(result.status).toBe('ready')
+    expect(result.txHash).toBeUndefined()
+    expect(
+      store.writes.some((write) => /earlier child/i.test(write.note))
+    ).toBe(true)
+    expect(serverMethods.sendTransaction).not.toHaveBeenCalled()
+  })
+
+  it('derives the interval from chain for a job queued before it was stored, and waits for the due ledger', async () => {
+    const { setLedger, executed } = chain()
+    executed.add(1)
+    const store = statefulStore(
+      schedule({
+        status: 'ready',
+        childSequence: 2,
+        executionCount: 1,
+        intervalLedgers: 0,
+        nextDueLedger: null,
+      })
+    )
+    setLedger(START + 10)
+
+    const result = await executeRelayerJob(store.current())
+
+    expect(result).toMatchObject({
+      status: 'ready',
+      intervalLedgers: INTERVAL,
+      nextDueLedger: START + INTERVAL,
+    })
+    expect(prepareRelayerExecutionMock).not.toHaveBeenCalled()
+  })
+
+  it('selects a job with no known due ledger in the scheduled run, so it gets derived', async () => {
+    const { setLedger, executed } = chain()
+    executed.add(1)
+    const store = statefulStore(
+      schedule({
+        status: 'ready',
+        childSequence: 2,
+        executionCount: 1,
+        intervalLedgers: 0,
+        nextDueLedger: null,
+      })
+    )
+    setLedger(START + 10)
+
+    await runDueRelayerJobs()
+
+    expect(store.current().nextDueLedger).toBe(START + INTERVAL)
+    expect(serverMethods.sendTransaction).not.toHaveBeenCalled()
+  })
+
+  it('advances the due ledger with the child it finds already consumed on chain', async () => {
+    const { setLedger, executed } = chain()
+    executed.add(1)
+    const store = statefulStore(schedule())
+    setLedger(START + 10)
+
+    const result = await executeRelayerJob(store.current())
+
+    expect(result).toMatchObject({
+      childSequence: 2,
+      nextDueLedger: START + INTERVAL,
+      intervalLedgers: INTERVAL,
+    })
     expect(serverMethods.sendTransaction).not.toHaveBeenCalled()
   })
 })
@@ -882,7 +1237,7 @@ describe('runDueRelayerJobs', () => {
       { cancelled: true, execution_count: 0, max_executions: 5 },
       false
     )
-    listRelayerJobsMock.mockResolvedValue([
+    listActiveRelayerJobsMock.mockResolvedValue([
       job({ status: 'executed' }),
       due,
       job({ intentId: 'c'.repeat(64), startLedger: 500, endLedger: 600 }),
@@ -896,7 +1251,7 @@ describe('runDueRelayerJobs', () => {
       async (_smartAccountId, _intentId, update) => update(due)
     )
 
-    const result = await runDueRelayerJobs(5)
+    const result = await runDueRelayerJobs({ limit: 5 })
 
     // Only `due` is inside its window, not terminal, not mid-flight, and under
     // maxExecutions — the executed, out-of-window, and executing jobs are all
@@ -909,7 +1264,7 @@ describe('runDueRelayerJobs', () => {
 
   it('leaves a job alone while its executing lease is live', async () => {
     serverMethods.getLatestLedger.mockResolvedValue({ sequence: 150 })
-    listRelayerJobsMock.mockResolvedValue([
+    listActiveRelayerJobsMock.mockResolvedValue([
       job({
         status: 'executing',
         txHash: TX_HASH,
@@ -917,7 +1272,7 @@ describe('runDueRelayerJobs', () => {
       }),
     ])
 
-    const result = await runDueRelayerJobs(5)
+    const result = await runDueRelayerJobs({ limit: 5 })
 
     expect(result.updated).toEqual([])
     expect(serverMethods.getTransaction).not.toHaveBeenCalled()
@@ -933,18 +1288,356 @@ describe('runDueRelayerJobs', () => {
         Date.now() - EXECUTING_LEASE_MS - 1_000
       ).toISOString(),
     })
-    listRelayerJobsMock.mockResolvedValue([stale])
+    listActiveRelayerJobsMock.mockResolvedValue([stale])
     updateRelayerJobMock.mockImplementation(
       async (_smartAccountId, _intentId, update) => update(stale)
     )
     serverMethods.getTransaction.mockResolvedValue({ status: 'SUCCESS' })
+    isChildExecutedMock.mockResolvedValueOnce(true)
 
-    const result = await runDueRelayerJobs(5)
+    const result = await runDueRelayerJobs({ limit: 5 })
 
     expect(result.updated).toHaveLength(1)
     expect(result.updated[0].status).toBe('ready')
     expect(result.updated[0].childSequence).toBe(2)
     expect(serverMethods.sendTransaction).not.toHaveBeenCalled()
+  })
+})
+
+/**
+ * Several jobs, each kept as last written, keyed like the real table. The
+ * scheduled run lists them all; selection is the executor's own.
+ */
+function jobStore(initial: RelayerJobRecord[]) {
+  const key = (smartAccountId: string, intentId: string) =>
+    `${smartAccountId}:${intentId}`
+  const rows = new Map(
+    initial.map((record) => [
+      key(record.smartAccountId, record.intentId),
+      record,
+    ])
+  )
+  const write = (k: string, next: RelayerJobRecord) => {
+    const stamped = { ...next, updatedAt: new Date().toISOString() }
+    rows.set(k, stamped)
+    return stamped
+  }
+  updateRelayerJobMock.mockImplementation(async (s, i, update) =>
+    write(key(s, i), update(rows.get(key(s, i))!))
+  )
+  tryUpdateRelayerJobMock.mockImplementation(async (s, i, update) => {
+    const current = rows.get(key(s, i))!
+    const next = update(current)
+    return next === null
+      ? { job: current, applied: false }
+      : { job: write(key(s, i), next), applied: true }
+  })
+  getRelayerJobMock.mockImplementation(
+    async (s, i) => rows.get(key(s, i)) ?? null
+  )
+  listActiveRelayerJobsMock.mockImplementation(async () => [...rows.values()])
+  return (record: RelayerJobRecord) =>
+    rows.get(key(record.smartAccountId, record.intentId))!
+}
+
+describe('runDueRelayerJobs — one job cannot stop or hog the run (F2)', () => {
+  const NOW = Date.parse('2026-12-01T12:00:00.000Z')
+  const MINUTE = 60_000
+  const UNREGISTERED =
+    'CB4KZJ3I4XANE6GWPAMXCNXQ34PTQWPXVKFBBMLNKV25GAOXQC7RQUMS'
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(NOW)
+    serverMethods.getLatestLedger.mockResolvedValue({ sequence: 150 })
+    readScheduledIntentMock.mockResolvedValue({
+      cancelled: false,
+      execution_count: 0,
+      max_executions: 5,
+    })
+    isChildExecutedMock.mockResolvedValue(false)
+    prepareRelayerExecutionMock.mockResolvedValue({ sign: vi.fn() })
+    // Answered without polling, so a job's run takes no simulated time.
+    serverMethods.sendTransaction.mockResolvedValue({
+      status: 'TRY_AGAIN_LATER',
+      hash: TX_HASH,
+    })
+  })
+
+  afterEach(() => {
+    delete process.env.RELAYER_MAX_AUTO_ATTEMPTS
+  })
+
+  it('closes a job whose window has passed, so it stops counting toward its treasury cap', async () => {
+    const expired = job({ intentId: 'd'.repeat(64), endLedger: 120 })
+    const stored = jobStore([expired])
+
+    const result = await runDueRelayerJobs()
+
+    expect(stored(expired)).toMatchObject({
+      status: 'blocked',
+      note: 'Execution window expired.',
+    })
+    expect(result.expired).toBe(1)
+    expect(prepareRelayerExecutionMock).not.toHaveBeenCalled()
+  })
+
+  it('settles an expired job left executing with a hash before closing it', async () => {
+    const interrupted = job({
+      intentId: 'd'.repeat(64),
+      endLedger: 120,
+      status: 'executing',
+      txHash: TX_HASH,
+      updatedAt: new Date(NOW - 10 * MINUTE).toISOString(),
+    })
+    const stored = jobStore([interrupted])
+    serverMethods.getTransaction.mockResolvedValueOnce({ status: 'NOT_FOUND' })
+
+    await runDueRelayerJobs()
+
+    expect(serverMethods.getTransaction).toHaveBeenCalledWith(TX_HASH)
+    expect(stored(interrupted).status).toBe('blocked')
+  })
+
+  it('alerts on jobs held at the attempt cap, which the scheduled run no longer retries', async () => {
+    process.env.RELAYER_MAX_AUTO_ATTEMPTS = '3'
+    const stuck = job({
+      intentId: 'e'.repeat(64),
+      status: 'failed',
+      consecutiveFailures: 3,
+      note: 'Simulation failed.',
+    })
+    jobStore([stuck])
+
+    const result = await runDueRelayerJobs()
+
+    expect(result.stalled).toBe(1)
+    expect(sendRelayerAlertMock).toHaveBeenCalledWith(
+      {
+        kind: 'relayer_jobs_stalled',
+        jobs: [
+          {
+            smartAccountId: stuck.smartAccountId,
+            intentId: stuck.intentId,
+            consecutiveFailures: 3,
+            note: 'Simulation failed.',
+          },
+        ],
+      },
+      null
+    )
+  })
+
+  it('runs the next job when one throws, and reports the failure instead of failing the run', async () => {
+    getTreasuryMock.mockResolvedValue(null)
+    const broken = job({
+      smartAccountId: UNREGISTERED,
+      intentId: 'b'.repeat(64),
+      updatedAt: '2026-11-01T00:00:00.000Z',
+    })
+    const healthy = job({ intentId: 'c'.repeat(64) })
+    const stored = jobStore([broken, healthy])
+
+    const result = await runDueRelayerJobs()
+
+    expect(prepareRelayerExecutionMock).toHaveBeenCalledTimes(1)
+    expect(result.failed).toBe(1)
+    expect(result.errors).toEqual([
+      {
+        smartAccountId: UNREGISTERED,
+        intentId: 'b'.repeat(64),
+        message: expect.stringMatching(/no registered treasury/i),
+      },
+    ])
+    expect(stored(healthy).status).toBe('ready')
+    // The throw still leaves a write, so the job backs off instead of
+    // heading the queue again next minute.
+    expect(stored(broken)).toMatchObject({
+      status: 'failed',
+      consecutiveFailures: 1,
+      nextAttemptAt: new Date(NOW + 2 * MINUTE).toISOString(),
+    })
+  })
+
+  it('leaves a submitted job for the settle path when the run throws while polling', async () => {
+    const submitted = job()
+    const stored = jobStore([submitted])
+    serverMethods.sendTransaction.mockResolvedValue({
+      status: 'PENDING',
+      hash: TX_HASH,
+    })
+    serverMethods.getTransaction.mockRejectedValue(new Error('RPC unavailable'))
+
+    const run = runDueRelayerJobs()
+    await vi.advanceTimersByTimeAsync(1500)
+    const result = await run
+
+    expect(result.errors).toEqual([
+      expect.objectContaining({ message: 'RPC unavailable' }),
+    ])
+    expect(stored(submitted)).toMatchObject({
+      status: 'executing',
+      txHash: TX_HASH,
+      consecutiveFailures: 0,
+    })
+  })
+
+  it('counts a job that ends failed in `failed` and `errors`', async () => {
+    jobStore([job()])
+    prepareRelayerExecutionMock.mockRejectedValue(
+      new Error('Simulation failed: Error(Contract, #2004)')
+    )
+
+    const result = await runDueRelayerJobs()
+
+    expect(result.failed).toBe(1)
+    expect(result.errors[0].message).toContain('#2004')
+  })
+
+  it('backs off after each failure in a row, longer every time', async () => {
+    const failing = job({ consecutiveFailures: 2 })
+    const stored = jobStore([failing])
+    serverMethods.sendTransaction.mockResolvedValue({
+      status: 'ERROR',
+      hash: TX_HASH,
+    })
+
+    await executeRelayerJob(failing)
+
+    expect(stored(failing)).toMatchObject({
+      status: 'failed',
+      consecutiveFailures: 3,
+      nextAttemptAt: new Date(NOW + 8 * MINUTE).toISOString(),
+    })
+  })
+
+  it('counts a failed preparation and an on-chain failure too', async () => {
+    const unprepared = job({ intentId: 'd'.repeat(64) })
+    const refused = job({ intentId: 'e'.repeat(64) })
+    const stored = jobStore([unprepared, refused])
+    prepareRelayerExecutionMock.mockRejectedValueOnce(new Error('simulation'))
+    await executeRelayerJob(unprepared)
+    serverMethods.sendTransaction.mockResolvedValue({
+      status: 'PENDING',
+      hash: TX_HASH,
+    })
+    serverMethods.getTransaction.mockResolvedValue({ status: 'FAILED' })
+    const run = executeRelayerJob(refused)
+    await vi.advanceTimersByTimeAsync(1500)
+    await run
+
+    expect(stored(unprepared).consecutiveFailures).toBe(1)
+    expect(stored(refused).consecutiveFailures).toBe(1)
+    expect(stored(refused).nextAttemptAt).toBe(
+      new Date(NOW + 2 * MINUTE + 1500).toISOString()
+    )
+  })
+
+  it('clears the failure count and the backoff on success', async () => {
+    const recovering = job({
+      status: 'failed',
+      consecutiveFailures: 3,
+      nextAttemptAt: new Date(NOW - MINUTE).toISOString(),
+    })
+    const stored = jobStore([recovering])
+    serverMethods.sendTransaction.mockResolvedValue({
+      status: 'PENDING',
+      hash: TX_HASH,
+    })
+    serverMethods.getTransaction.mockResolvedValue({ status: 'SUCCESS' })
+
+    const run = executeRelayerJob(recovering)
+    await vi.advanceTimersByTimeAsync(1500)
+    await run
+
+    expect(stored(recovering).consecutiveFailures).toBe(0)
+    expect(stored(recovering).nextAttemptAt).toBeUndefined()
+  })
+
+  it('holds a job back from the scheduled run while it backs off or once it reaches the cap, never from the console', async () => {
+    process.env.RELAYER_MAX_AUTO_ATTEMPTS = '3'
+    const capped = job({ intentId: 'd'.repeat(64), consecutiveFailures: 3 })
+    const waiting = job({
+      intentId: 'e'.repeat(64),
+      consecutiveFailures: 1,
+      nextAttemptAt: new Date(NOW + MINUTE).toISOString(),
+    })
+    jobStore([capped, waiting])
+
+    await runDueRelayerJobs()
+    expect(prepareRelayerExecutionMock).not.toHaveBeenCalled()
+
+    await executeRelayerJobById(SMART_ACCOUNT_ID, capped.intentId)
+    await executeRelayerJobById(SMART_ACCOUNT_ID, waiting.intentId)
+    expect(prepareRelayerExecutionMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('starts no more than `limit` jobs, and counts the rest as skipped', async () => {
+    jobStore([
+      job({ intentId: 'd'.repeat(64) }),
+      job({ intentId: 'e'.repeat(64) }),
+      job({ intentId: 'f'.repeat(64) }),
+    ])
+
+    const result = await runDueRelayerJobs({ limit: 2 })
+
+    expect(prepareRelayerExecutionMock).toHaveBeenCalledTimes(2)
+    expect(result.skipped).toBe(1)
+  })
+
+  it('runs at most two jobs of one treasury per run, however many it queued, and still reaches the others', async () => {
+    // The queue-time cap is a count then an insert, so simultaneous queues
+    // can overshoot it. This bound is applied by the run itself.
+    const OTHER = 'CB4KZJ3I4XANE6GWPAMXCNXQ34PTQWPXVKFBBMLNKV25GAOXQC7RQUMS'
+    getTreasuryMock.mockResolvedValue({
+      smartAccountId: OTHER,
+      policyEngineId: 'mock',
+      intentRegistryId:
+        'COTHERINTENTREGISTRY0000000000000000000000000000000000',
+      recoveryManagerId: 'mock',
+      transferAdapterId: 'mock',
+      splitAdapterId: 'mock',
+      ownerAddress: 'mock',
+      executorAddress: 'mock',
+      deployTxHash: 'a'.repeat(64),
+      createdAt: '2026-08-17T00:00:00.000Z',
+    })
+    const flood = Array.from({ length: 10 }, (_, n) =>
+      job({ intentId: n.toString(16).padStart(64, '0') })
+    )
+    jobStore([
+      ...flood,
+      job({ smartAccountId: OTHER, intentId: 'f'.repeat(64) }),
+    ])
+
+    const result = await runDueRelayerJobs()
+
+    const treasuries = prepareRelayerExecutionMock.mock.calls.map(
+      ([options]) => options.net.contracts.smartAccount
+    )
+    expect(treasuries.filter((id) => id === SMART_ACCOUNT_ID)).toHaveLength(2)
+    expect(treasuries.filter((id) => id === OTHER)).toHaveLength(1)
+    expect(result.skipped).toBe(8)
+  })
+
+  it('starts no new job once the time budget is spent', async () => {
+    // The first job polls a pending transaction for its full 30 s.
+    jobStore([
+      job({ intentId: 'd'.repeat(64) }),
+      job({ intentId: 'e'.repeat(64) }),
+    ])
+    serverMethods.sendTransaction.mockResolvedValue({
+      status: 'PENDING',
+      hash: TX_HASH,
+    })
+    serverMethods.getTransaction.mockResolvedValue({ status: 'NOT_FOUND' })
+
+    const run = runDueRelayerJobs({ budgetMs: 10_000 })
+    await vi.advanceTimersByTimeAsync(31_000)
+    const result = await run
+
+    expect(prepareRelayerExecutionMock).toHaveBeenCalledTimes(1)
+    expect(result.skipped).toBe(1)
   })
 })
 
@@ -978,7 +1671,8 @@ describe('readQueueableScheduledIntent', () => {
     readScheduledIntentMock.mockResolvedValueOnce({
       cancelled: false,
       start_ledger: 100,
-      end_ledger: 200,
+      end_ledger: 2000,
+      interval_ledgers: 720,
       max_executions: 3,
     })
 
@@ -987,12 +1681,218 @@ describe('readQueueableScheduledIntent', () => {
       INTENT_ID
     )
 
+    // Child 1 is due at the start ledger; the interval places every later one.
     expect(result).toEqual({
       smartAccountId: SMART_ACCOUNT_ID,
       intentId: INTENT_ID,
       startLedger: 100,
-      endLedger: 200,
+      endLedger: 2000,
       maxExecutions: 3,
+      intervalLedgers: 720,
+      nextDueLedger: 100,
+      consecutiveFailures: 0,
     })
+  })
+})
+
+describe('queue-time limits on the shared relayer (F10)', () => {
+  const intent = {
+    cancelled: false,
+    start_ledger: 100,
+    end_ledger: 100_000,
+    interval_ledgers: 720,
+    max_executions: 3,
+  }
+
+  afterEach(() => {
+    delete process.env.RELAYER_MIN_INTERVAL_LEDGERS
+    delete process.env.RELAYER_MAX_ACTIVE_JOBS_PER_TREASURY
+  })
+
+  it('refuses a recurring schedule whose children are closer than the minimum interval', async () => {
+    readScheduledIntentMock.mockResolvedValue({
+      ...intent,
+      interval_ledgers: 0,
+    })
+
+    await expect(
+      readQueueableScheduledIntent(SMART_ACCOUNT_ID, INTENT_ID)
+    ).rejects.toThrow(/at least 720 ledgers apart.*0/)
+  })
+
+  it('honours a configured minimum', async () => {
+    process.env.RELAYER_MIN_INTERVAL_LEDGERS = '1000'
+    readScheduledIntentMock.mockResolvedValue(intent)
+
+    await expect(
+      readQueueableScheduledIntent(SMART_ACCOUNT_ID, INTENT_ID)
+    ).rejects.toThrow(/at least 1000 ledgers apart/)
+  })
+
+  it('accepts a one-off payment with no interval', async () => {
+    readScheduledIntentMock.mockResolvedValue({
+      ...intent,
+      interval_ledgers: 0,
+      max_executions: 1,
+    })
+
+    await expect(
+      readQueueableScheduledIntent(SMART_ACCOUNT_ID, INTENT_ID)
+    ).resolves.toMatchObject({ maxExecutions: 1, intervalLedgers: 0 })
+  })
+
+  it('refuses a treasury whose intent_registry names another executor: this relayer could never execute it', async () => {
+    readScheduledIntentMock.mockResolvedValue(intent)
+    readIntentRegistryExecutorMock.mockResolvedValue(
+      'GOTHEREXECUTOR000000000000000000000000000000000000000'
+    )
+
+    await expect(
+      readQueueableScheduledIntent(SMART_ACCOUNT_ID, INTENT_ID)
+    ).rejects.toThrow(/executor is GOTHEREXECUTOR.*not this relayer's/)
+  })
+
+  it('refuses a new job once the treasury has the most active jobs allowed', async () => {
+    readScheduledIntentMock.mockResolvedValue(intent)
+    getRelayerJobMock.mockResolvedValue(null)
+    countActiveJobsMock.mockResolvedValue(10)
+
+    await expect(
+      enqueueRelayerJob(SMART_ACCOUNT_ID, INTENT_ID)
+    ).rejects.toThrow(/already has 10 active relayer jobs/)
+    expect(createRelayerJobMock).not.toHaveBeenCalled()
+  })
+
+  it('queues below the cap, from what the chain says', async () => {
+    readScheduledIntentMock.mockResolvedValue(intent)
+    getRelayerJobMock.mockResolvedValue(null)
+    countActiveJobsMock.mockResolvedValue(9)
+    createRelayerJobMock.mockImplementation(async (input) => job(input))
+
+    await enqueueRelayerJob(SMART_ACCOUNT_ID, INTENT_ID)
+
+    expect(createRelayerJobMock).toHaveBeenCalledWith(
+      expect.objectContaining({ intervalLedgers: 720, maxExecutions: 3 })
+    )
+  })
+
+  it('answers a repeated queue of the same intent with its job, even at the cap', async () => {
+    const queued = job()
+    getRelayerJobMock.mockResolvedValue(queued)
+    countActiveJobsMock.mockResolvedValue(10)
+
+    await expect(enqueueRelayerJob(SMART_ACCOUNT_ID, INTENT_ID)).resolves.toBe(
+      queued
+    )
+    expect(createRelayerJobMock).not.toHaveBeenCalled()
+  })
+})
+
+describe('runDueRelayerJobs — alerts (F10)', () => {
+  const WEBHOOK = 'https://hooks.example.com/relayer'
+
+  beforeEach(() => {
+    serverMethods.getLatestLedger.mockResolvedValue({ sequence: 150 })
+    listActiveRelayerJobsMock.mockResolvedValue([])
+    process.env.RELAYER_ALERT_WEBHOOK_URL = WEBHOOK
+  })
+
+  afterEach(() => {
+    delete process.env.RELAYER_ALERT_WEBHOOK_URL
+  })
+
+  it('warns and alerts when the executor holds less XLM than the minimum', async () => {
+    readExecutorBalanceMock.mockResolvedValue(12.5)
+
+    const result = await runDueRelayerJobs()
+
+    expect(readExecutorBalanceMock).toHaveBeenCalledWith(EXECUTOR_PUBLIC_KEY)
+    expect(result.warnings).toEqual([
+      expect.stringMatching(/12\.5 XLM.*below.*50 XLM/),
+    ])
+    expect(sendRelayerAlertMock).toHaveBeenCalledWith(
+      {
+        kind: 'executor_low_balance',
+        balanceXlm: 12.5,
+        executor: EXECUTOR_PUBLIC_KEY,
+      },
+      WEBHOOK
+    )
+  })
+
+  it('reports a balance it cannot read as a warning, not a failed run', async () => {
+    readExecutorBalanceMock.mockRejectedValue(new Error('account not found'))
+
+    const result = await runDueRelayerJobs()
+
+    expect(result.warnings).toEqual([
+      expect.stringMatching(/balance.*account not found/),
+    ])
+    expect(result.failed).toBe(0)
+  })
+
+  it('alerts with the errors of a run in which jobs failed', async () => {
+    jobStore([job()])
+    readScheduledIntentMock.mockResolvedValue({
+      cancelled: false,
+      execution_count: 0,
+      max_executions: 5,
+    })
+    isChildExecutedMock.mockResolvedValue(false)
+    prepareRelayerExecutionMock.mockRejectedValue(new Error('simulation'))
+
+    const result = await runDueRelayerJobs()
+
+    expect(sendRelayerAlertMock).toHaveBeenCalledWith(
+      { kind: 'relayer_run_failures', errors: result.errors },
+      WEBHOOK
+    )
+  })
+
+  it('sends nothing when the balance is fine and nothing failed', async () => {
+    const result = await runDueRelayerJobs()
+
+    expect(result.warnings).toEqual([])
+    expect(sendRelayerAlertMock).not.toHaveBeenCalled()
+  })
+})
+
+describe("runDueRelayerJobs — a configuration error is the run's, not the jobs'", () => {
+  // A missing or mistyped executor secret breaks every job alike. Charged to
+  // each job, it would give each a failure and a backoff -- a few hours of
+  // it would park every job at the attempt cap -- and put the error in a
+  // 200 body instead of the route's generic 503.
+  beforeEach(() => {
+    serverMethods.getLatestLedger.mockResolvedValue({ sequence: 150 })
+    readScheduledIntentMock.mockResolvedValue({
+      cancelled: false,
+      execution_count: 0,
+      max_executions: 5,
+    })
+    isChildExecutedMock.mockResolvedValue(false)
+  })
+
+  it('fails the run, writing no job, when the executor secret is missing', async () => {
+    delete process.env.RELAYER_EXECUTOR_SECRET
+    const queued = job()
+    const stored = jobStore([queued])
+
+    await expect(runDueRelayerJobs()).rejects.toBeInstanceOf(RelayerConfigError)
+    expect(stored(queued)).toEqual(queued)
+  })
+
+  it('fails the run, writing no job, when a job hits a configuration error', async () => {
+    vi.mocked(Keypair.fromSecret)
+      .mockImplementationOnce(
+        () => ({ publicKey: () => EXECUTOR_PUBLIC_KEY }) as never
+      )
+      .mockImplementationOnce(() => {
+        throw new Error('invalid encoded string')
+      })
+    const queued = job()
+    const stored = jobStore([queued])
+
+    await expect(runDueRelayerJobs()).rejects.toBeInstanceOf(RelayerConfigError)
+    expect(stored(queued)).toEqual(queued)
   })
 })

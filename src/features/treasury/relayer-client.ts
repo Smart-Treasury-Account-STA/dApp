@@ -1,6 +1,6 @@
 import { apiUrl } from '@/lib/basePath'
 import type {
-  CreateRelayerJobInput,
+  QueueRelayerJobRequest,
   RelayerJobRecord,
 } from '@/lib/relayer/types'
 
@@ -18,7 +18,7 @@ export async function fetchRelayerJobs(smartAccountId: string) {
   return payload.jobs
 }
 
-export async function queueRelayerJob(input: CreateRelayerJobInput) {
+export async function queueRelayerJob(input: QueueRelayerJobRequest) {
   const response = await fetch(apiUrl('/api/relayer/jobs'), {
     method: 'POST',
     credentials: 'same-origin',

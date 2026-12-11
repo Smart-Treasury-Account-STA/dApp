@@ -1,5 +1,5 @@
 import { StrKey } from '@stellar/stellar-sdk'
-import { and, desc, eq, sql } from 'drizzle-orm'
+import { and, asc, count, desc, eq, notInArray, sql } from 'drizzle-orm'
 
 import { getDb, toIsoString } from '@/lib/db'
 import { relayerJobs } from '@/lib/db/schema'
@@ -19,16 +19,31 @@ const UPDATE_RETRIES = 5
 type RelayerJobRow = typeof relayerJobs.$inferSelect
 
 function toRecord(row: RelayerJobRow): RelayerJobRecord {
-  const { createdAt, updatedAt, txHash, version: _version, ...rest } = row
+  const {
+    createdAt,
+    updatedAt,
+    txHash,
+    nextAttemptAt,
+    version: _version,
+    ...rest
+  } = row
   return {
     ...rest,
     // `txHash` is optional on the record, and was simply absent from the JSON
     // before there was a database -- a NULL column must stay absent, not
     // become `undefined`-valued or `null`, so the API JSON is byte-identical.
     ...(txHash === null ? {} : { txHash }),
+    ...(nextAttemptAt === null
+      ? {}
+      : { nextAttemptAt: toIsoString(nextAttemptAt) }),
     createdAt: toIsoString(createdAt),
     updatedAt: toIsoString(updatedAt),
   }
+}
+
+/** The record's optional ISO timestamp, as the column wants it. */
+function toTimestamp(value: string | undefined) {
+  return value === undefined ? null : new Date(value)
 }
 
 function normalizeIntentId(intentId: string) {
@@ -69,6 +84,10 @@ export function validateRelayerJobInput(input: CreateRelayerJobInput) {
   assertSafeInteger('startLedger', input.startLedger)
   assertSafeInteger('endLedger', input.endLedger)
   assertSafeInteger('maxExecutions', input.maxExecutions)
+  assertSafeInteger('intervalLedgers', input.intervalLedgers)
+  if (input.nextDueLedger !== null) {
+    assertSafeInteger('nextDueLedger', input.nextDueLedger)
+  }
 
   if (input.maxExecutions < 1) {
     throw new Error('maxExecutions must be at least 1.')
@@ -84,6 +103,40 @@ export async function listRelayerJobs() {
     .from(relayerJobs)
     .orderBy(desc(relayerJobs.updatedAt))
   return rows.map(toRecord)
+}
+
+/**
+ * Every job the scheduled run might act on: not terminal, earliest-due first
+ * (unknown due ledgers before any, since the executor derives them), then
+ * the one untouched longest.
+ */
+export async function listActiveRelayerJobs() {
+  const rows = await getDb()
+    .select()
+    .from(relayerJobs)
+    .where(notInArray(relayerJobs.status, ['executed', 'blocked']))
+    .orderBy(
+      sql`${relayerJobs.nextDueLedger} ASC NULLS FIRST`,
+      asc(relayerJobs.updatedAt)
+    )
+  return rows.map(toRecord)
+}
+
+/** How many of one treasury's jobs are not terminal yet: what the
+ * per-treasury cap on the shared relayer counts. */
+export async function countActiveRelayerJobsForTreasury(
+  smartAccountId: string
+) {
+  const [row] = await getDb()
+    .select({ active: count() })
+    .from(relayerJobs)
+    .where(
+      and(
+        eq(relayerJobs.smartAccountId, smartAccountId),
+        notInArray(relayerJobs.status, ['executed', 'blocked'])
+      )
+    )
+  return row.active
 }
 
 export async function listRelayerJobsForTreasury(smartAccountId: string) {
@@ -122,6 +175,10 @@ export async function createRelayerJob(input: CreateRelayerJobInput) {
       status: 'scheduled',
       note: 'Queued for executor-gated scheduled payment execution.',
       txHash: null,
+      intervalLedgers: input.intervalLedgers,
+      nextDueLedger: input.nextDueLedger,
+      consecutiveFailures: input.consecutiveFailures,
+      nextAttemptAt: toTimestamp(input.nextAttemptAt),
     })
     .onConflictDoNothing({
       target: [relayerJobs.smartAccountId, relayerJobs.intentId],
@@ -209,6 +266,10 @@ export async function tryUpdateRelayerJob(
         status: updated.status,
         note: updated.note,
         txHash: updated.txHash ?? null,
+        intervalLedgers: updated.intervalLedgers,
+        nextDueLedger: updated.nextDueLedger,
+        consecutiveFailures: updated.consecutiveFailures,
+        nextAttemptAt: toTimestamp(updated.nextAttemptAt),
         updatedAt: sql`now()`,
         version: sql`${relayerJobs.version} + 1`,
       })

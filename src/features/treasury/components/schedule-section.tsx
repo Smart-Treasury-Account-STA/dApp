@@ -53,7 +53,7 @@ import {
   indexJobsByIntent,
   normalizeIntentId,
 } from '@/lib/relayer/queuedIntents'
-import type { CreateRelayerJobInput } from '@/lib/relayer/types'
+import type { QueueRelayerJobRequest } from '@/lib/relayer/types'
 import { inspectScheduleWindow } from '@/lib/scheduleWindow'
 import { describeIntentStatus } from '@/lib/scheduledIntents'
 import type {
@@ -110,7 +110,7 @@ export function ScheduleSection({
 }) {
   const queryClient = useQueryClient()
   const [createdScheduleJob, setCreatedScheduleJob] =
-    useState<CreateRelayerJobInput | null>(null)
+    useState<QueueRelayerJobRequest | null>(null)
   const [cancelIntentId, setCancelIntentId] = useState('')
 
   const intentsQuery = useScheduledIntents(wallet.address, contracts)
@@ -197,7 +197,7 @@ export function ScheduleSection({
       })
     },
     onSuccess: (receipt) => {
-      const relayerJob: CreateRelayerJobInput = {
+      const relayerJob: QueueRelayerJobRequest = {
         smartAccountId: contracts.smartAccount,
         intentId: draft.intentId,
         startLedger: Number(draft.startLedger),

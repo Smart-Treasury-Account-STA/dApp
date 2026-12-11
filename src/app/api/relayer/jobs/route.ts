@@ -1,20 +1,23 @@
 import { NextResponse } from 'next/server'
 
 import { requireRelayerAdmin, requireTreasuryAccess } from '@/lib/relayer/auth'
-import { readQueueableScheduledIntent } from '@/lib/relayer/executor'
+import { enqueueRelayerJob } from '@/lib/relayer/executor'
 import {
-  createRelayerJob,
+  RelayerConfigError,
+  relayerConfigErrorResponse,
+} from '@/lib/relayer/limits'
+import {
   listRelayerJobs,
   listRelayerJobsForTreasury,
 } from '@/lib/relayer/store'
-import type { CreateRelayerJobInput } from '@/lib/relayer/types'
+import type { QueueRelayerJobRequest } from '@/lib/relayer/types'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
-function isCreateRelayerJobInput(
+function isQueueRelayerJobRequest(
   value: unknown
-): value is CreateRelayerJobInput {
+): value is QueueRelayerJobRequest {
   if (!value || typeof value !== 'object') return false
   const candidate = value as Record<string, unknown>
   return (
@@ -58,7 +61,7 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     const body = (await request.json()) as unknown
-    if (!isCreateRelayerJobInput(body)) {
+    if (!isQueueRelayerJobRequest(body)) {
       return NextResponse.json(
         { error: 'Invalid relayer job payload.' },
         { status: 400 }
@@ -69,13 +72,14 @@ export async function POST(request: Request) {
     // the check needs a smartAccountId to mean anything.
     await requireTreasuryAccess(request, body.smartAccountId)
 
-    const canonicalIntent = await readQueueableScheduledIntent(
-      body.smartAccountId,
-      body.intentId
-    )
-    const job = await createRelayerJob(canonicalIntent)
+    // The job is built from the intent as the chain holds it, not from the
+    // payload, and refused if it breaks one of the shared relayer's limits.
+    const job = await enqueueRelayerJob(body.smartAccountId, body.intentId)
     return NextResponse.json({ job })
   } catch (error) {
+    if (error instanceof RelayerConfigError) {
+      return relayerConfigErrorResponse(error)
+    }
     const message = error instanceof Error ? error.message : String(error)
     const status = message.includes('Unauthorized')
       ? 401

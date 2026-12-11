@@ -85,6 +85,20 @@ export const relayerJobs = pgTable(
     status: text('status').$type<RelayerJobRecord['status']>().notNull(),
     note: text('note').notNull(),
     txHash: text('tx_hash'),
+    // The intent's `interval_ledgers`, as read from chain at queue time. The
+    // default 0 is what every row written before this column existed gets,
+    // which is not the truth for an interval schedule -- hence the NULL due
+    // ledger below on those rows.
+    intervalLedgers: integer('interval_ledgers').notNull().default(0),
+    // The ledger at which `child_sequence` becomes due on chain:
+    // start + interval x (child - 1), the contract's own formula. NULL means
+    // "not known yet": the executor derives it from chain on its next touch
+    // and persists it.
+    nextDueLedger: integer('next_due_ledger'),
+    // Failures in a row since the last success, and when the scheduled run
+    // may try again. Both drive the run's retry backoff and attempt cap.
+    consecutiveFailures: integer('consecutive_failures').notNull().default(0),
+    nextAttemptAt: timestamp('next_attempt_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -109,5 +123,17 @@ export const relayerJobs = pgTable(
     index('relayer_jobs_updated_at_idx').on(
       table.updatedAt.desc().nullsFirst()
     ),
+    // The scheduled run picks the job whose child fell due first.
+    index('relayer_jobs_next_due_ledger_idx').on(table.nextDueLedger),
   ]
 )
+
+/**
+ * When each relayer alert was last sent, so a condition that persists --
+ * an executor low on XLM, a job failing every minute -- posts to the
+ * webhook at most once an hour rather than once a run.
+ */
+export const relayerAlerts = pgTable('relayer_alerts', {
+  key: text('key').primaryKey(),
+  lastSentAt: timestamp('last_sent_at', { withTimezone: true }).notNull(),
+})

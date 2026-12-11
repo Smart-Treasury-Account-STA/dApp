@@ -2,6 +2,10 @@ import { NextResponse } from 'next/server'
 
 import { requireTreasuryAccess } from '@/lib/relayer/auth'
 import { executeRelayerJobById } from '@/lib/relayer/executor'
+import {
+  RelayerConfigError,
+  relayerConfigErrorResponse,
+} from '@/lib/relayer/limits'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -28,6 +32,9 @@ export async function POST(
     const updated = await executeRelayerJobById(smartAccountId, intentId)
     return NextResponse.json({ job: updated })
   } catch (error) {
+    if (error instanceof RelayerConfigError) {
+      return relayerConfigErrorResponse(error)
+    }
     const message = error instanceof Error ? error.message : String(error)
     const status = message.includes('Unauthorized')
       ? 401

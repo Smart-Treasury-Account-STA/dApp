@@ -13,13 +13,16 @@ import type { Database } from '@/lib/db'
 import { relayerJobs } from '@/lib/db/schema'
 import { createTestDatabase } from '@/lib/db/testing'
 import {
+  countActiveRelayerJobsForTreasury,
   createRelayerJob,
   getRelayerJob,
+  listActiveRelayerJobs,
   listRelayerJobsForTreasury,
   tryUpdateRelayerJob,
   updateRelayerJob,
   validateRelayerJobInput,
 } from '@/lib/relayer/store'
+import type { RelayerJobRecord } from '@/lib/relayer/types'
 
 /**
  * Runs against PGlite, a real Postgres in-process -- see the same note in
@@ -45,6 +48,9 @@ const validInput = {
   startLedger: 100,
   endLedger: 200,
   maxExecutions: 1,
+  intervalLedgers: 0,
+  nextDueLedger: 100,
+  consecutiveFailures: 0,
 }
 
 let close: () => Promise<void>
@@ -193,6 +199,104 @@ describe('createRelayerJob / getRelayerJob — compound (smartAccountId, intentI
   })
 })
 
+describe('scheduling fields — what the executor needs to know when a child is due', () => {
+  it('stores the interval and the first due ledger the job was queued with', async () => {
+    const created = await createRelayerJob({
+      ...validInput,
+      maxExecutions: 2,
+      intervalLedgers: 1000,
+      nextDueLedger: 100,
+    })
+
+    expect(created.intervalLedgers).toBe(1000)
+    expect(created.nextDueLedger).toBe(100)
+    expect(created.consecutiveFailures).toBe(0)
+    // Optional on the record like txHash: a NULL column stays absent.
+    expect('nextAttemptAt' in created).toBe(false)
+    expect(await getRelayerJob(SMART_ACCOUNT_ID, validInput.intentId)).toEqual(
+      created
+    )
+  })
+
+  it('rejects a negative interval', () => {
+    expect(() =>
+      validateRelayerJobInput({ ...validInput, intervalLedgers: -1 })
+    ).toThrow(/intervalLedgers/)
+  })
+
+  it('persists every scheduling field an update writes', async () => {
+    // tryUpdateRelayerJob lists its columns by hand, and the executor tests
+    // mock the store: a column left out of that list would pass every one of
+    // them and silently never reach the database.
+    await createRelayerJob(validInput)
+    const retryAt = '2026-12-01T10:15:00.000Z'
+
+    await updateRelayerJob(SMART_ACCOUNT_ID, validInput.intentId, (job) => ({
+      ...job,
+      intervalLedgers: 720,
+      nextDueLedger: 820,
+      consecutiveFailures: 3,
+      nextAttemptAt: retryAt,
+      txHash: 'f'.repeat(64),
+    }))
+
+    const stored = await getRelayerJob(SMART_ACCOUNT_ID, validInput.intentId)
+    expect(stored).toMatchObject({
+      intervalLedgers: 720,
+      nextDueLedger: 820,
+      consecutiveFailures: 3,
+      nextAttemptAt: retryAt,
+      txHash: 'f'.repeat(64),
+    })
+  })
+
+  it('clears txHash, nextAttemptAt and nextDueLedger when an update drops them', async () => {
+    await createRelayerJob(validInput)
+    await updateRelayerJob(SMART_ACCOUNT_ID, validInput.intentId, (job) => ({
+      ...job,
+      nextAttemptAt: '2026-12-01T10:15:00.000Z',
+      txHash: 'f'.repeat(64),
+    }))
+
+    await updateRelayerJob(SMART_ACCOUNT_ID, validInput.intentId, (job) => ({
+      ...job,
+      txHash: undefined,
+      nextAttemptAt: undefined,
+      nextDueLedger: null,
+    }))
+
+    const [row] = await harness.db.select().from(relayerJobs)
+    expect(row.txHash).toBeNull()
+    expect(row.nextAttemptAt).toBeNull()
+    expect(row.nextDueLedger).toBeNull()
+  })
+
+  it('reads a row written before these columns existed as "derive from chain"', async () => {
+    // What the migration leaves on every production row: the interval
+    // defaults to 0, which is not the truth for an interval schedule, so a
+    // NULL due ledger is what tells the executor to read it from chain.
+    await harness.db.insert(relayerJobs).values({
+      smartAccountId: SMART_ACCOUNT_ID,
+      intentId: validInput.intentId,
+      childSequence: 2,
+      startLedger: 100,
+      endLedger: 200,
+      maxExecutions: 2,
+      executionCount: 1,
+      status: 'ready',
+      note: 'Executed child 1.',
+    })
+
+    const legacy = await getRelayerJob(SMART_ACCOUNT_ID, validInput.intentId)
+    expect(legacy).toMatchObject({
+      intervalLedgers: 0,
+      nextDueLedger: null,
+      consecutiveFailures: 0,
+    })
+    expect(legacy && 'nextAttemptAt' in legacy).toBe(false)
+  })
+})
+
 describe('listRelayerJobsForTreasury', () => {
   it('returns only the jobs of the given treasury', async () => {
     await createRelayerJob(validInput)
@@ -204,6 +308,67 @@ describe('listRelayerJobsForTreasury', () => {
     const jobs = await listRelayerJobsForTreasury(SMART_ACCOUNT_ID)
     expect(jobs).toHaveLength(1)
     expect(jobs[0].smartAccountId).toBe(SMART_ACCOUNT_ID)
+  })
+})
+
+describe('listActiveRelayerJobs — what the scheduled run considers', () => {
+  it('leaves out terminal jobs, and orders by due ledger (unknown first), then oldest touch', async () => {
+    const make = (
+      n: number,
+      status: RelayerJobRecord['status'],
+      nextDueLedger: number | null
+    ) =>
+      harness.db.insert(relayerJobs).values({
+        smartAccountId: SMART_ACCOUNT_ID,
+        intentId: n.toString(16).padStart(64, '0'),
+        childSequence: 1,
+        startLedger: 100,
+        endLedger: 200,
+        maxExecutions: 1,
+        status,
+        note: '',
+        nextDueLedger,
+        updatedAt: new Date(Date.UTC(2026, 11, 1, n)),
+      })
+    await make(1, 'ready', 150)
+    await make(2, 'executed', 100)
+    await make(3, 'failed', 120)
+    await make(4, 'scheduled', null)
+    await make(5, 'blocked', null)
+    await make(6, 'ready', 120)
+
+    const jobs = await listActiveRelayerJobs()
+
+    expect(jobs.map((job) => Number.parseInt(job.intentId, 16))).toEqual([
+      4, 3, 6, 1,
+    ])
+  })
+})
+
+describe('countActiveRelayerJobsForTreasury', () => {
+  it('counts the non-terminal jobs of one treasury only', async () => {
+    const insert = (
+      n: number,
+      smartAccountId: string,
+      status: RelayerJobRecord['status']
+    ) =>
+      harness.db.insert(relayerJobs).values({
+        smartAccountId,
+        intentId: n.toString(16).padStart(64, '0'),
+        childSequence: 1,
+        startLedger: 100,
+        endLedger: 200,
+        maxExecutions: 1,
+        status,
+        note: '',
+      })
+    await insert(1, SMART_ACCOUNT_ID, 'scheduled')
+    await insert(2, SMART_ACCOUNT_ID, 'failed')
+    await insert(3, SMART_ACCOUNT_ID, 'executed')
+    await insert(4, SMART_ACCOUNT_ID, 'blocked')
+    await insert(5, SMART_ACCOUNT_ID_2, 'ready')
+
+    expect(await countActiveRelayerJobsForTreasury(SMART_ACCOUNT_ID)).toBe(2)
   })
 })
 

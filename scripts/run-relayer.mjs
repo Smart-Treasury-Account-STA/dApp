@@ -27,3 +27,10 @@ if (!response.ok) {
 }
 
 console.log(JSON.stringify(payload, null, 2))
+
+// A failed job no longer fails the run's HTTP status; it is counted in the
+// body. Keep it visible to whoever runs this, or schedules it.
+if (payload.failed > 0) {
+  console.error(`${payload.failed} job(s) failed in this run.`)
+  process.exitCode = 1
+}
