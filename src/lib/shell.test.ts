@@ -1,0 +1,176 @@
+import { describe, expect, it } from 'vitest'
+
+import type { ContextRule } from '@/types'
+
+import {
+  memberRoles,
+  offeredWalletsText,
+  themeToggle,
+  treasuryHref,
+  treasuryPageFromPath,
+  walletDisplayName,
+} from './shell'
+
+const TREASURY = 'CD6GY4UUTNPW4TUV7LDL5SELN4BBHJG4KDDT3W6G23DY6XCGM75MULMQ'
+const WALLET = 'GAK3XILRBYBMBOCZMSLL2CLR6WPQLEIOC6ZCYYPTE4OIAX3PCFFO2YMU'
+const OTHER = 'GBFOESUTANPJZVQUZVKC5YCS4FB6AE5SX2R3JEDRK5JHKR22JXV4VNIV'
+
+function rule(signerAddresses: string[]): ContextRule {
+  return {
+    id: 0,
+    name: 'default',
+    contextType: 'Default',
+    signerCount: signerAddresses.length,
+    signers: signerAddresses.map((address) => ({
+      kind: 'delegated' as const,
+      address,
+    })),
+    signerAddresses,
+    policyCount: 0,
+  }
+}
+
+describe('treasuryPageFromPath', () => {
+  it('reads the treasury root as Overview', () => {
+    expect(treasuryPageFromPath(`/treasuries/${TREASURY}`)).toBe('overview')
+    expect(treasuryPageFromPath(`/treasuries/${TREASURY}/`)).toBe('overview')
+  })
+
+  it('reads each section from its first segment', () => {
+    expect(treasuryPageFromPath(`/treasuries/${TREASURY}/payments`)).toBe(
+      'payments'
+    )
+    expect(treasuryPageFromPath(`/treasuries/${TREASURY}/members`)).toBe(
+      'members'
+    )
+    expect(treasuryPageFromPath(`/treasuries/${TREASURY}/security`)).toBe(
+      'security'
+    )
+    expect(
+      treasuryPageFromPath(`/treasuries/${TREASURY}/security/anything`)
+    ).toBe('security')
+  })
+
+  it('is null outside a treasury or on an unknown section', () => {
+    expect(treasuryPageFromPath('/')).toBeNull()
+    expect(treasuryPageFromPath('/treasuries')).toBeNull()
+    expect(treasuryPageFromPath('/console')).toBeNull()
+    expect(treasuryPageFromPath(`/treasuries/${TREASURY}/settings`)).toBeNull()
+    expect(treasuryPageFromPath(`/treasuries/${TREASURY}/advanced`)).toBeNull()
+    expect(treasuryPageFromPath(null)).toBeNull()
+  })
+})
+
+describe('treasuryHref', () => {
+  it('links Overview to the treasury root and the rest below it', () => {
+    expect(treasuryHref(TREASURY, 'overview')).toBe(`/treasuries/${TREASURY}`)
+    expect(treasuryHref(TREASURY, 'security')).toBe(
+      `/treasuries/${TREASURY}/security`
+    )
+  })
+
+  it('round-trips through treasuryPageFromPath', () => {
+    for (const page of [
+      'overview',
+      'payments',
+      'members',
+      'security',
+    ] as const) {
+      expect(treasuryPageFromPath(treasuryHref(TREASURY, page))).toBe(page)
+    }
+  })
+})
+
+describe('themeToggle', () => {
+  it('offers dark from light', () => {
+    expect(themeToggle('light')).toEqual({
+      next: 'dark',
+      label: 'Switch to dark theme',
+    })
+  })
+
+  it('offers light from dark', () => {
+    expect(themeToggle('dark')).toEqual({
+      next: 'light',
+      label: 'Switch to light theme',
+    })
+  })
+
+  it('reads an unread or unknown theme as light, the default', () => {
+    expect(themeToggle(undefined).next).toBe('dark')
+    expect(themeToggle('system').next).toBe('dark')
+  })
+})
+
+describe('memberRoles', () => {
+  it('has no role without a connected wallet', () => {
+    expect(
+      memberRoles({
+        walletAddress: null,
+        ownerAddress: WALLET,
+        rules: [rule([WALLET])],
+        isGuardian: true,
+      })
+    ).toEqual([])
+  })
+
+  it('lists Owner, Signer and Guardian in that order', () => {
+    expect(
+      memberRoles({
+        walletAddress: WALLET,
+        ownerAddress: WALLET,
+        rules: [rule([OTHER]), rule([WALLET])],
+        isGuardian: true,
+      })
+    ).toEqual(['Owner', 'Signer', 'Guardian'])
+  })
+
+  it('reads Signer from any rule the wallet is a delegated signer on', () => {
+    expect(
+      memberRoles({
+        walletAddress: WALLET,
+        ownerAddress: OTHER,
+        rules: [rule([OTHER, WALLET])],
+        isGuardian: false,
+      })
+    ).toEqual(['Signer'])
+  })
+
+  it('claims nothing it has not read', () => {
+    expect(
+      memberRoles({
+        walletAddress: WALLET,
+        ownerAddress: OTHER,
+        rules: undefined,
+        isGuardian: undefined,
+      })
+    ).toEqual([])
+  })
+})
+
+describe('walletDisplayName', () => {
+  it('names the wallets the chooser offers', () => {
+    expect(walletDisplayName('freighter')).toBe('Freighter')
+    expect(walletDisplayName('xbull')).toBe('xBull')
+    expect(walletDisplayName('albedo')).toBe('Albedo')
+    expect(walletDisplayName('lobstr')).toBe('LOBSTR')
+    expect(walletDisplayName('rabet')).toBe('Rabet')
+    expect(walletDisplayName('hana')).toBe('Hana')
+    expect(walletDisplayName('klever')).toBe('Klever')
+  })
+
+  it('falls back to a generic name, never an empty one', () => {
+    expect(walletDisplayName(null)).toBe('a Stellar wallet')
+    expect(walletDisplayName('')).toBe('a Stellar wallet')
+    expect(walletDisplayName('Stellar wallet')).toBe('a Stellar wallet')
+    expect(walletDisplayName('someNewWallet')).toBe('someNewWallet')
+  })
+})
+
+describe('offeredWalletsText', () => {
+  it('lists the wallets wallet.ts offers, and no others', () => {
+    expect(offeredWalletsText()).toBe(
+      'Freighter, xBull, Albedo, LOBSTR, Rabet, Hana and Klever'
+    )
+  })
+})

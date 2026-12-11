@@ -106,6 +106,78 @@ export function removeContextRuleOperation({
   }
 }
 
+// Emergency controls. All three are gated by `ownable::enforce_owner_auth`,
+// a plain `owner.require_auth()` on the owner's own G-address (smart-contracts
+// `contracts/smart_account/src/lib.rs`: `freeze`, and `pause` / `unpause` in
+// the `OzPausable` impl), so the owner's wallet signs them as the transaction
+// source -- `source-account`, like the policy_engine writes -- not through the
+// smart account's custom AuthPayload. While paused or frozen, the account
+// refuses transfers, splits, and creating, cancelling or running scheduled
+// payments (`ensure_active`). Simulated against the testnet reference
+// treasury: each records one source-account entry for its own call, nothing
+// nested, and `pause` from any other address fails with #8011.
+
+/** `smart_account.pause(caller)`. `pause` checks `caller` is the owner too
+ * (#8011 otherwise), and fails on an account that is already paused. */
+export function pauseOperation({
+  owner,
+  contracts = STELLAR_CONFIG.contracts,
+}: {
+  owner: string
+  contracts?: ContractSet
+}): WriteOperation {
+  return {
+    id: `pause:${contracts.smartAccount}`,
+    contractId: contracts.smartAccount,
+    functionName: 'pause',
+    args: [addressScVal(owner)],
+    strategy: 'source-account',
+    summary:
+      'Pause this treasury. Payments, splits and scheduled payments are refused until the owner resumes it.',
+  }
+}
+
+/** `smart_account.unpause(caller)`, the owner only. Fails with #1001 on an
+ * account that is not paused (seen in simulation). Does not lift a freeze. */
+export function unpauseOperation({
+  owner,
+  contracts = STELLAR_CONFIG.contracts,
+}: {
+  owner: string
+  contracts?: ContractSet
+}): WriteOperation {
+  return {
+    id: `unpause:${contracts.smartAccount}`,
+    contractId: contracts.smartAccount,
+    functionName: 'unpause',
+    args: [addressScVal(owner)],
+    strategy: 'source-account',
+    summary:
+      'Resume this treasury. Payments, splits and scheduled payments are accepted again.',
+  }
+}
+
+/**
+ * `smart_account.freeze()`, no arguments; the contract reads its owner
+ * itself. One-way: there is no `unfreeze`, and only `apply_recovery` (a
+ * guardian recovery) clears the flag.
+ */
+export function freezeOperation({
+  contracts = STELLAR_CONFIG.contracts,
+}: {
+  contracts?: ContractSet
+}): WriteOperation {
+  return {
+    id: `freeze:${contracts.smartAccount}`,
+    contractId: contracts.smartAccount,
+    functionName: 'freeze',
+    args: [],
+    strategy: 'source-account',
+    summary:
+      'Freeze this treasury. Payments, splits and scheduled payments are refused. This is irreversible: there is no unfreeze, and only a guardian recovery can lift the freeze.',
+  }
+}
+
 /**
  * `policy_engine.set_asset_rule`.
  *

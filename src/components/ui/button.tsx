@@ -5,22 +5,27 @@ import { type VariantProps, cva } from 'class-variance-authority'
 
 import { cn } from '@/lib/utils'
 
+// Mockup controls: 8 px radius, 40 px tall (32 px for `sm`). `secondary` is
+// the old console's name for `outline` and renders the same.
+const outline =
+  'border border-border-strong bg-card text-foreground font-medium hover:bg-background'
+
 const buttonVariants = cva(
-  'focus-visible:ring-ring inline-flex min-h-10 items-center justify-center gap-2 rounded-md text-sm font-semibold transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50',
+  'focus-visible:ring-ring inline-flex items-center justify-center gap-2 rounded-lg text-sm font-semibold transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50',
   {
     variants: {
       variant: {
-        default: 'bg-primary text-primary-foreground hover:bg-primary/90',
-        secondary:
-          'border-border bg-card text-card-foreground hover:bg-secondary border',
-        ghost: 'text-foreground hover:bg-secondary',
+        default: 'bg-primary text-primary-foreground hover:bg-primary-hover',
+        outline,
+        secondary: outline,
+        ghost: 'text-foreground hover:bg-secondary font-medium',
         destructive:
           'bg-destructive text-destructive-foreground hover:bg-destructive/90',
       },
       size: {
-        default: 'px-4 py-2',
+        default: 'min-h-10 px-4 py-2',
+        sm: 'min-h-8 px-3 py-1 text-[13px]',
         icon: 'size-10 p-0',
-        sm: 'min-h-9 px-3',
       },
     },
     defaultVariants: {

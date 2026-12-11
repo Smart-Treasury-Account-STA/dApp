@@ -5,14 +5,20 @@ import type { ContractSet } from '@/lib/env'
 const loadAssetHoldingMock = vi.hoisted(() => vi.fn())
 const loadAssetDecimalsMock = vi.hoisted(() => vi.fn())
 const loadAssetSymbolMock = vi.hoisted(() => vi.fn())
+const loadAssetRuleMock = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/stellarClient', () => ({
   loadAssetHolding: loadAssetHoldingMock,
   loadAssetDecimals: loadAssetDecimalsMock,
   loadAssetSymbol: loadAssetSymbolMock,
+  loadAssetRule: loadAssetRuleMock,
 }))
 
-const { assetDecimalsQuery, assetHoldingQuery, assetSymbolQuery } =
-  await import('@/features/treasury/queries')
+const {
+  assetDecimalsQuery,
+  assetHoldingQuery,
+  assetRuleQuery,
+  assetSymbolQuery,
+} = await import('@/features/treasury/queries')
 
 const WALLET = 'GCWFJKLE45TMVZS42TMIYKAORKGBWE74753YPOSCC5ESJR2G2UMBXBDB'
 const SMART = 'CD6GY4UUTNPW4TUV7LDL5SELN4BBHJG4KDDT3W6G23DY6XCGM75MULMQ'
@@ -100,5 +106,41 @@ describe('assetSymbolQuery', () => {
   it('stays disabled until the asset is a valid contract address', () => {
     expect(assetSymbolQuery('C').enabled).toBe(false)
     expect(assetSymbolQuery(OTHER_ASSET).enabled).toBe(true)
+  })
+})
+
+describe('assetRuleQuery', () => {
+  const POLICY_ENGINE =
+    'CCOP7NRMST5K6TL7FBDMX25LDEPW3DSFBOGBIKVFIDNAAZY7GBMVP3M4'
+
+  it("reads the policy engine's rule for the asset", async () => {
+    loadAssetRuleMock.mockResolvedValue(null)
+
+    await expect(
+      assetRuleQuery(POLICY_ENGINE, OTHER_ASSET).queryFn()
+    ).resolves.toBeNull()
+    expect(loadAssetRuleMock).toHaveBeenCalledWith(POLICY_ENGINE, OTHER_ASSET)
+  })
+
+  it("sits under the 'treasury' prefix, so a write's blanket invalidation refetches it", () => {
+    const key = assetRuleQuery(POLICY_ENGINE, OTHER_ASSET).queryKey
+    expect(key[0]).toBe('treasury')
+    expect(key).toContain(POLICY_ENGINE)
+    expect(key).toContain(OTHER_ASSET)
+    expect(key).not.toEqual(
+      assetRuleQuery(POLICY_ENGINE, DEFAULT_ASSET).queryKey
+    )
+  })
+
+  it('needs no wallet: the rule is public ledger state', () => {
+    // A ledger read, not a simulation: nothing in it takes a source account,
+    // so a visitor without a wallet still sees the limits.
+    expect(assetRuleQuery(POLICY_ENGINE, OTHER_ASSET).enabled).toBe(true)
+  })
+
+  it('stays disabled until both ids are valid contract addresses', () => {
+    expect(assetRuleQuery('', OTHER_ASSET).enabled).toBe(false)
+    expect(assetRuleQuery(POLICY_ENGINE, '').enabled).toBe(false)
+    expect(assetRuleQuery(POLICY_ENGINE, WALLET).enabled).toBe(false)
   })
 })

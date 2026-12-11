@@ -1,0 +1,127 @@
+import type { ContextRule } from '@/types'
+
+/**
+ * Routing, theme and naming rules for the new shell (sign in, My
+ * treasuries, the per-treasury sidebar). Pure, so the active nav item, the
+ * theme switcher's state and the roles shown can be checked without
+ * rendering.
+ */
+
+/** The per-treasury pages, as the sidebar and the breadcrumbs name them. */
+export type TreasuryPage = 'overview' | 'payments' | 'members' | 'security'
+
+export const TREASURY_PAGE_LABEL: Record<TreasuryPage, string> = {
+  overview: 'Overview',
+  payments: 'Payments',
+  members: 'Members',
+  security: 'Security',
+}
+
+const SUB_PAGES: ReadonlySet<string> = new Set([
+  'payments',
+  'members',
+  'security',
+])
+
+/**
+ * Which treasury page `pathname` shows, or null when it is not one.
+ *
+ * Takes the pathname as `usePathname()` returns it: without the `/app`
+ * base path. The treasury root is Overview; anything below a section
+ * (`/security/…`) still belongs to that section.
+ */
+export function treasuryPageFromPath(
+  pathname: string | null
+): TreasuryPage | null {
+  if (!pathname) return null
+  const segments = pathname.split('/').filter(Boolean)
+  if (segments[0] !== 'treasuries' || segments.length < 2) return null
+  const section = segments[2]
+  if (section === undefined) return 'overview'
+  return SUB_PAGES.has(section) ? (section as TreasuryPage) : null
+}
+
+/** The route of one treasury page. */
+export function treasuryHref(smartAccountId: string, page: TreasuryPage) {
+  const root = `/treasuries/${smartAccountId}`
+  return page === 'overview' ? root : `${root}/${page}`
+}
+
+export type Theme = 'light' | 'dark'
+
+/**
+ * What the theme switcher offers from the theme in force (next-themes'
+ * `resolvedTheme`): the other theme, and the label naming that action.
+ * Anything but "dark", an unread theme included, counts as light, the
+ * default.
+ */
+export function themeToggle(current: string | undefined): {
+  next: Theme
+  label: string
+} {
+  return current === 'dark'
+    ? { next: 'light', label: 'Switch to light theme' }
+    : { next: 'dark', label: 'Switch to dark theme' }
+}
+
+export type MemberRole = 'Owner' | 'Signer' | 'Guardian'
+
+/**
+ * The connected wallet's roles on one treasury, in the order the mockups
+ * list them. A role is claimed only once its read has answered: an unread
+ * rule list or guardian check (`undefined`) adds nothing.
+ *
+ * - Owner: the wallet is the treasury's registered owner.
+ * - Signer: the wallet is a delegated signer on any context rule.
+ * - Guardian: the recovery manager says the wallet is a guardian.
+ */
+export function memberRoles({
+  walletAddress,
+  ownerAddress,
+  rules,
+  isGuardian,
+}: {
+  walletAddress: string | null
+  ownerAddress: string | null | undefined
+  rules: ContextRule[] | undefined
+  isGuardian: boolean | undefined
+}): MemberRole[] {
+  if (!walletAddress) return []
+  const roles: MemberRole[] = []
+  if (ownerAddress === walletAddress) roles.push('Owner')
+  if (rules?.some((rule) => rule.signerAddresses.includes(walletAddress))) {
+    roles.push('Signer')
+  }
+  if (isGuardian === true) roles.push('Guardian')
+  return roles
+}
+
+/**
+ * The wallets the chooser offers, by the kit id `connectWallet` stores as
+ * `walletName`. Keep in step with `walletModules()` in `lib/wallet.ts`,
+ * which decides what is offered.
+ */
+const WALLET_NAMES: ReadonlyArray<readonly [id: string, name: string]> = [
+  ['freighter', 'Freighter'],
+  ['xbull', 'xBull'],
+  ['albedo', 'Albedo'],
+  ['lobstr', 'LOBSTR'],
+  ['rabet', 'Rabet'],
+  ['hana', 'Hana'],
+  ['klever', 'Klever'],
+]
+
+const GENERIC_WALLET = 'a Stellar wallet'
+
+/** The name to print after "Connected with". */
+export function walletDisplayName(walletId: string | null): string {
+  if (!walletId || walletId === 'Stellar wallet') return GENERIC_WALLET
+  const known = WALLET_NAMES.find(([id]) => id === walletId)
+  return known ? known[1] : walletId
+}
+
+/** The sign-in page's list of compatible wallets, as one sentence. */
+export function offeredWalletsText(): string {
+  const names = WALLET_NAMES.map(([, name]) => name)
+  return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
+}

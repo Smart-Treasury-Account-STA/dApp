@@ -4,23 +4,28 @@ import { type VariantProps, cva } from 'class-variance-authority'
 
 import { cn } from '@/lib/utils'
 
+// Mockup status pills: 999 px radius, 12 px / 500, each tone a foreground on
+// its soft background. `default` and `destructive` are the old console's
+// names for `neutral` and `danger` and render the same.
+const neutral = 'bg-neutral-soft text-neutral'
+const danger = 'bg-danger-soft text-danger'
+
 const badgeVariants = cva(
-  'inline-flex min-h-7 items-center rounded-full px-2.5 text-xs font-semibold uppercase',
+  'inline-flex w-fit items-center gap-1.5 rounded-full px-2.5 py-[3px] text-xs font-medium whitespace-nowrap',
   {
     variants: {
       variant: {
-        default: 'bg-secondary text-secondary-foreground',
-        success:
-          'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200',
-        warning:
-          'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-200',
-        destructive:
-          'bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-200',
-        info: 'bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-200',
+        success: 'bg-success-soft text-success',
+        warning: 'bg-warning-soft text-warning',
+        info: 'bg-info-soft text-info',
+        neutral,
+        danger,
+        default: neutral,
+        destructive: danger,
       },
     },
     defaultVariants: {
-      variant: 'default',
+      variant: 'neutral',
     },
   }
 )

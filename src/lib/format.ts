@@ -154,6 +154,13 @@ export function explainContractError(message: string) {
     8002: 'Treasury is paused.',
     8003: 'Treasury is frozen.',
     8005: 'Nonce has already been used.',
+    // smart_account's emergency controls. #1001 is OpenZeppelin Pausable's
+    // ExpectedPause, raised by `unpause` on an account that is not paused
+    // (seen in simulation). #8011 (Unauthorized) is raised only by `pause`
+    // and `unpause`, when `caller` is not the owner. Pausable's other code,
+    // for pausing an account that already is, is not mapped: not seen yet.
+    1001: 'This treasury is not paused.',
+    8011: 'Only the treasury owner can pause or resume this treasury.',
   }
   return errors[code] ?? `Contract rejected with code #${code}.`
 }

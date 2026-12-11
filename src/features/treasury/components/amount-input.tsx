@@ -94,7 +94,7 @@ export function AmountInput({
       <small
         className={cn(
           'min-h-4 text-xs',
-          error ? 'text-destructive' : 'text-muted-foreground'
+          error ? 'text-danger' : 'text-muted-foreground'
         )}
         id={hintId}
       >

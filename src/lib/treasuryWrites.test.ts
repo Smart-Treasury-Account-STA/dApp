@@ -1,4 +1,4 @@
-import { xdr } from '@stellar/stellar-sdk'
+import { Address, xdr } from '@stellar/stellar-sdk'
 import { describe, expect, it } from 'vitest'
 
 import { STELLAR_CONFIG } from '@/config'
@@ -8,11 +8,14 @@ import {
   addGuardianOperation,
   addSignerOperation,
   bumpVersionOperation,
+  freezeOperation,
+  pauseOperation,
   removeContextRuleOperation,
   removeSignerOperation,
   setAssetRuleOperation,
   setOperationAllowedOperation,
   setRecipientAllowedOperation,
+  unpauseOperation,
 } from './treasuryWrites'
 
 const SIGNER = 'GAK3XILRBYBMBOCZMSLL2CLR6WPQLEIOC6ZCYYPTE4OIAX3PCFFO2YMU'
@@ -54,6 +57,80 @@ describe('smart_account write descriptors', () => {
     expect(op.functionName).toBe('remove_context_rule')
     expect(op.args).toHaveLength(1)
     expect(op.args[0].u32()).toBe(2)
+  })
+})
+
+describe('smart_account emergency controls', () => {
+  // pause(caller) / unpause(caller) and freeze() are gated by
+  // `ownable::enforce_owner_auth` -- a plain `owner.require_auth()` on the
+  // owner's own G-address -- so the owner's wallet signs them as the
+  // transaction source, like the policy_engine writes, not through the
+  // smart account's custom AuthPayload (smart_account/src/lib.rs `freeze`,
+  // `OzPausable::pause` / `unpause`).
+  const OWNER = SIGNER
+  const contracts = {
+    ...STELLAR_CONFIG.contracts,
+    smartAccount: 'CB4KZJ3I4XANE6GWPAMXCNXQ34PTQWPXVKFBBMLNKV25GAOXQC7RQUMS',
+  }
+
+  it('pauses with the owner as caller, through the source-account strategy', () => {
+    const op = pauseOperation({ owner: OWNER, contracts })
+
+    expect(op.contractId).toBe(contracts.smartAccount)
+    expect(op.functionName).toBe('pause')
+    expect(op.strategy).toBe('source-account')
+    expect(op.args).toHaveLength(1)
+    expect(Address.fromScVal(op.args[0]).toString()).toBe(OWNER)
+    expect(op.summary).toBe(
+      'Pause this treasury. Payments, splits and scheduled payments are refused until the owner resumes it.'
+    )
+  })
+
+  it('resumes with the owner as caller, through the source-account strategy', () => {
+    const op = unpauseOperation({ owner: OWNER, contracts })
+
+    expect(op.contractId).toBe(contracts.smartAccount)
+    expect(op.functionName).toBe('unpause')
+    expect(op.strategy).toBe('source-account')
+    expect(op.args).toHaveLength(1)
+    expect(Address.fromScVal(op.args[0]).toString()).toBe(OWNER)
+    expect(op.summary).toBe(
+      'Resume this treasury. Payments, splits and scheduled payments are accepted again.'
+    )
+  })
+
+  it('freezes with no arguments, through the source-account strategy, and says it is irreversible', () => {
+    const op = freezeOperation({ contracts })
+
+    expect(op.contractId).toBe(contracts.smartAccount)
+    expect(op.functionName).toBe('freeze')
+    expect(op.strategy).toBe('source-account')
+    expect(op.args).toEqual([])
+    expect(op.summary).toBe(
+      'Freeze this treasury. Payments, splits and scheduled payments are refused. This is irreversible: there is no unfreeze, and only a guardian recovery can lift the freeze.'
+    )
+  })
+
+  it("defaults to the deployment's own treasury", () => {
+    expect(pauseOperation({ owner: OWNER }).contractId).toBe(
+      STELLAR_CONFIG.contracts.smartAccount
+    )
+    expect(unpauseOperation({ owner: OWNER }).contractId).toBe(
+      STELLAR_CONFIG.contracts.smartAccount
+    )
+    expect(freezeOperation({}).contractId).toBe(
+      STELLAR_CONFIG.contracts.smartAccount
+    )
+  })
+
+  it('gives each a distinct id per treasury', () => {
+    const ids = [
+      pauseOperation({ owner: OWNER, contracts }).id,
+      unpauseOperation({ owner: OWNER, contracts }).id,
+      freezeOperation({ contracts }).id,
+    ]
+    expect(new Set(ids).size).toBe(3)
+    for (const id of ids) expect(id).toContain(contracts.smartAccount)
   })
 })
 

@@ -11,9 +11,18 @@ vi.mock('@/config', () => ({
     contracts: {},
   },
   NETWORK: { id: 'testnet', name: 'testnet', label: 'Stellar testnet' },
+  toNetworkConfig: () => ({}),
 }))
 
-const { describeSubmissionRejection } = await import('@/lib/stellarClient')
+const server = vi.hoisted(() => ({ getLedgerEntries: vi.fn() }))
+vi.mock('sta-sdk', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('sta-sdk')>()),
+  serverFor: () => server,
+}))
+
+const { describeSubmissionRejection, loadAssetRule } =
+  await import('@/lib/stellarClient')
+const { assetRuleLedgerKey } = await import('@/lib/assetRule')
 
 function rejection(result: xdr.TransactionResultResult) {
   return new xdr.TransactionResult({
@@ -66,5 +75,58 @@ describe('describeSubmissionRejection', () => {
     expect(describeSubmissionRejection(undefined)).toBe(
       'ERROR (the RPC gave no result code)'
     )
+  })
+})
+
+describe('loadAssetRule', () => {
+  const POLICY_ENGINE =
+    'CCOP7NRMST5K6TL7FBDMX25LDEPW3DSFBOGBIKVFIDNAAZY7GBMVP3M4'
+  const ASSET = 'CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC'
+
+  it("asks the ledger for the asset's rule entry and decodes it", async () => {
+    const key = assetRuleLedgerKey(POLICY_ENGINE, ASSET)
+    const val = xdr.LedgerEntryData.contractData(
+      new xdr.ContractDataEntry({
+        ext: new xdr.ExtensionPoint(0),
+        contract: key.contractData().contract(),
+        key: key.contractData().key(),
+        durability: xdr.ContractDataDurability.persistent(),
+        val: xdr.ScVal.scvMap([
+          new xdr.ScMapEntry({
+            key: xdr.ScVal.scvSymbol('enabled'),
+            val: xdr.ScVal.scvBool(true),
+          }),
+          new xdr.ScMapEntry({
+            key: xdr.ScVal.scvSymbol('max_single_transfer'),
+            val: xdr.ScVal.scvI128(
+              new xdr.Int128Parts({
+                hi: xdr.Int64.fromString('0'),
+                lo: xdr.Uint64.fromString('10000000'),
+              })
+            ),
+          }),
+        ]),
+      })
+    )
+    server.getLedgerEntries.mockResolvedValueOnce({
+      entries: [{ key, val }],
+      latestLedger: 1,
+    })
+
+    await expect(loadAssetRule(POLICY_ENGINE, ASSET)).resolves.toEqual({
+      enabled: true,
+      maxSingleTransfer: 10_000_000n,
+    })
+    const [requested] = server.getLedgerEntries.mock.calls[0]
+    expect(requested.toXDR('base64')).toBe(key.toXDR('base64'))
+  })
+
+  it('reads an absent entry as no rule', async () => {
+    server.getLedgerEntries.mockResolvedValueOnce({
+      entries: [],
+      latestLedger: 1,
+    })
+
+    await expect(loadAssetRule(POLICY_ENGINE, ASSET)).resolves.toBeNull()
   })
 })

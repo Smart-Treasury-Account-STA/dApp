@@ -13,8 +13,10 @@ import { resolveAssetUnit } from '@/lib/amount'
 import type { ContractSet } from '@/lib/env'
 import { relayerJobsPollInterval } from '@/lib/relayer/jobStatus'
 import {
+  checkIsGuardian,
   loadAssetDecimals,
   loadAssetHolding,
+  loadAssetRule,
   loadAssetSymbol,
   loadContextRules,
   loadOwner,
@@ -45,6 +47,13 @@ export const treasuryKeys = {
     ['asset', 'symbol', assetContractId] as const,
   scheduledIntents: (address: string, intentRegistryId: string) =>
     ['treasury', 'scheduledIntents', address, intentRegistryId] as const,
+  // Under 'treasury' (unlike the asset unit above): set_asset_rule changes
+  // it, and the writes' blanket invalidation of ['treasury'] must refetch it.
+  // No wallet in the key -- the read takes no source account.
+  assetRule: (policyEngineId: string, assetId: string) =>
+    ['treasury', 'assetRule', policyEngineId, assetId] as const,
+  isGuardian: (address: string, recoveryManagerId: string) =>
+    ['treasury', 'isGuardian', address, recoveryManagerId] as const,
 }
 
 export function useTreasurySnapshot(
@@ -160,6 +169,30 @@ export function useAssetUnit(assetId: string) {
 }
 
 /**
+ * The query behind `useAssetRule`. Not gated on a wallet: the rule is a
+ * ledger read with no source account, so the Security page shows limits
+ * before anyone connects. Disabled until both ids are contract addresses.
+ */
+export function assetRuleQuery(policyEngineId: string, assetId: string) {
+  return {
+    queryKey: treasuryKeys.assetRule(policyEngineId, assetId),
+    queryFn: () => loadAssetRule(policyEngineId, assetId),
+    enabled:
+      StrKey.isValidContract(policyEngineId) && StrKey.isValidContract(assetId),
+    staleTime: 30_000,
+  }
+}
+
+/**
+ * `assetId`'s per-payment rule in the treasury's policy engine. `data` is
+ * `null` when the asset has no rule entry: show it as "Not enabled", never
+ * as a limit of 0.
+ */
+export function useAssetRule(policyEngineId: string, assetId: string) {
+  return useQuery(assetRuleQuery(policyEngineId, assetId))
+}
+
+/**
  * Every scheduled payment the registry still has creation events for.
  *
  * Keyed on the registry rather than the smart account: the ids come from that
@@ -192,6 +225,27 @@ export function useContextRules(
       contracts.smartAccount
     ),
     queryFn: () => loadContextRules(address as string, contracts),
+    enabled: address !== null,
+    staleTime: 30_000,
+  })
+}
+
+/**
+ * Whether the connected wallet is a guardian of this treasury, for the
+ * sidebar's role badges. The wallet is both the address asked about and
+ * the simulation's source; disabled while no wallet is connected.
+ */
+export function useIsGuardian(
+  address: string | null,
+  contracts: ContractSet = STELLAR_CONFIG.contracts
+) {
+  return useQuery({
+    queryKey: treasuryKeys.isGuardian(
+      address ?? 'disconnected',
+      contracts.recoveryManager
+    ),
+    queryFn: () =>
+      checkIsGuardian(address as string, address as string, contracts),
     enabled: address !== null,
     staleTime: 30_000,
   })

@@ -54,6 +54,8 @@ import {
 } from '@/features/treasury/drafts'
 import { assetSymbolLabel, readDecimals } from '@/lib/amount'
 import type { AssetHolding } from '@/lib/assetHolding'
+import { assetRuleLedgerKey, decodeAssetRule } from '@/lib/assetRule'
+import type { AssetRule } from '@/lib/assetRule'
 import {
   assertSourceAccountAuthIsRootOnly,
   assertUserAuthWithin,
@@ -683,6 +685,22 @@ export async function loadAssetSymbol(assetContractId: string) {
     'symbol'
   )
   return assetSymbolLabel(result.value)
+}
+
+/**
+ * `assetId`'s rule in `policyEngineId`, read from the ledger (the policy
+ * engine has no getter; see `lib/assetRule.ts`). `null` when the asset has
+ * no rule entry at all. No simulation and no source account, so it reads
+ * the same with or without a connected wallet.
+ */
+export async function loadAssetRule(
+  policyEngineId: string,
+  assetId: string
+): Promise<AssetRule | null> {
+  const response = await getServer().getLedgerEntries(
+    assetRuleLedgerKey(policyEngineId, assetId)
+  )
+  return decodeAssetRule(response.entries[0]?.val)
 }
 
 /** The contracts a `smart_account` is actually wired to, read from its own

@@ -16,7 +16,7 @@ export const DialogOverlay = React.forwardRef<
   React.ComponentPropsWithoutRef<typeof DialogPrimitive.Overlay>
 >(({ className, ...props }, ref) => (
   <DialogPrimitive.Overlay
-    className={cn('fixed inset-0 z-50 bg-black/60', className)}
+    className={cn('bg-overlay fixed inset-0 z-50', className)}
     ref={ref}
     {...props}
   />
@@ -45,7 +45,7 @@ export const DialogContent = React.forwardRef<
         // lets the column shrink; wrap-anywhere (inherited, so it also covers
         // text nodes no component wrapped in `<code>`) lets the token break
         // instead of being cut off.
-        'border-border bg-card fixed top-1/2 left-1/2 z-50 grid max-h-[85vh] w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 grid-cols-[minmax(0,1fr)] gap-4 overflow-y-auto rounded-lg border p-6 wrap-anywhere shadow-lg',
+        'border-border bg-card shadow-dialog fixed top-1/2 left-1/2 z-50 grid max-h-[85vh] w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 grid-cols-[minmax(0,1fr)] gap-4 overflow-y-auto rounded-2xl border p-6 wrap-anywhere',
         className
       )}
       ref={ref}

@@ -1,0 +1,142 @@
+'use client'
+
+import { useEffect, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
+
+import Link from 'next/link'
+
+import { cn } from '@/lib/utils'
+
+/**
+ * A small popover menu: a trigger and a panel that closes on a click
+ * outside, on Escape, and after any item is chosen. Shared by the wallet
+ * menu and the treasury switcher (no dropdown package is installed).
+ */
+export function Menu({
+  align = 'left',
+  children,
+  className,
+  panelClassName,
+  trigger,
+}: {
+  align?: 'left' | 'right'
+  children: (close: () => void) => ReactNode
+  className?: string
+  panelClassName?: string
+  trigger: (props: {
+    open: boolean
+    toggle: () => void
+    /** Spread onto the trigger button. */
+    ariaProps: { 'aria-expanded': boolean; 'aria-haspopup': 'menu' }
+  }) => ReactNode
+}) {
+  const [open, setOpen] = useState(false)
+  const rootRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    function onPointerDown(event: PointerEvent) {
+      if (!rootRef.current?.contains(event.target as Node)) setOpen(false)
+    }
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') setOpen(false)
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [open])
+
+  const close = () => setOpen(false)
+
+  return (
+    <div className={cn('relative', className)} ref={rootRef}>
+      {trigger({
+        open,
+        toggle: () => setOpen((value) => !value),
+        ariaProps: { 'aria-expanded': open, 'aria-haspopup': 'menu' },
+      })}
+      {open ? (
+        <div
+          className={cn(
+            'border-border bg-card shadow-popover absolute top-[calc(100%+8px)] z-30 flex w-[300px] max-w-[calc(100vw-2rem)] flex-col gap-0.5 rounded-xl border p-2 text-left',
+            align === 'right' ? 'right-0' : 'left-0',
+            panelClassName
+          )}
+          role="menu"
+        >
+          {children(close)}
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+const itemClass =
+  'text-foreground hover:bg-background flex w-full cursor-pointer items-center gap-2.5 rounded-lg p-2.5 text-left text-sm font-medium'
+
+export function MenuButton({
+  children,
+  className,
+  onClick,
+}: {
+  children: ReactNode
+  className?: string
+  onClick: () => void
+}) {
+  return (
+    <button
+      className={cn(itemClass, className)}
+      onClick={onClick}
+      role="menuitem"
+      type="button"
+    >
+      {children}
+    </button>
+  )
+}
+
+export function MenuLink({
+  children,
+  className,
+  external = false,
+  href,
+  onSelect,
+}: {
+  children: ReactNode
+  className?: string
+  external?: boolean
+  href: string
+  onSelect?: () => void
+}) {
+  if (external) {
+    return (
+      <a
+        className={cn(itemClass, className)}
+        href={href}
+        onClick={onSelect}
+        rel="noopener noreferrer"
+        role="menuitem"
+        target="_blank"
+      >
+        {children}
+      </a>
+    )
+  }
+  return (
+    <Link
+      className={cn(itemClass, className)}
+      href={href}
+      onClick={onSelect}
+      role="menuitem"
+    >
+      {children}
+    </Link>
+  )
+}
+
+export function MenuSeparator() {
+  return <span aria-hidden className="bg-muted my-1 h-px" />
+}

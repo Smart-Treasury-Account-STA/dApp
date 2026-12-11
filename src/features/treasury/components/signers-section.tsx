@@ -343,7 +343,7 @@ export function SignersSection({
                   <span className="flex items-center gap-2">
                     {currentLedger !== undefined &&
                     !isRuleLive(rule, currentLedger) ? (
-                      <span className="text-destructive text-xs">
+                      <span className="text-danger text-xs">
                         Expired (valid until ledger {rule.validUntil})
                       </span>
                     ) : null}

@@ -151,6 +151,28 @@ describe('explainContractError — Stellar Asset Contract codes', () => {
   })
 })
 
+describe('explainContractError — emergency controls', () => {
+  it('explains unpausing a treasury that is not paused (#1001)', () => {
+    const result = explainContractError('HostError: Error(Contract, #1001)')
+
+    expect(result).toMatch(/not paused/i)
+    expect(result).not.toMatch(/code #1001/)
+  })
+
+  it('explains a pause or resume from a wallet that is not the owner (#8011)', () => {
+    const result = explainContractError('HostError: Error(Contract, #8011)')
+
+    expect(result).toMatch(/owner/i)
+    expect(result).not.toMatch(/code #8011/)
+  })
+
+  it('does not guess at the neighbouring pausable code (#1000)', () => {
+    expect(explainContractError('HostError: Error(Contract, #1000)')).toBe(
+      'Contract rejected with code #1000.'
+    )
+  })
+})
+
 describe('explainSmartAccountError', () => {
   it("resolves #3007 to smart_account's own DuplicateSigner meaning, not intent_registry's collision at the same code", () => {
     // intent_registry's IntentRegistryError also defines #3007 ("execution

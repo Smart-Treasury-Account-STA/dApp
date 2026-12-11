@@ -107,7 +107,7 @@ export function WriteConfirmDialog({
               <li
                 className={
                   warning.severity === 'block'
-                    ? 'border-destructive/40 bg-destructive/10 text-destructive rounded-md border p-3 text-xs leading-relaxed font-medium'
+                    ? 'border-danger/40 bg-danger/10 text-danger rounded-md border p-3 text-xs leading-relaxed font-medium'
                     : 'border-warning/40 bg-warning/10 text-warning rounded-md border p-3 text-xs leading-relaxed'
                 }
                 key={warning.message}
@@ -128,7 +128,7 @@ export function WriteConfirmDialog({
           <label className="text-muted-foreground flex cursor-pointer items-start gap-2 text-xs">
             <input
               checked={acknowledged}
-              className="mt-0.5 size-4 shrink-0 accent-[hsl(var(--destructive))]"
+              className="accent-destructive mt-0.5 size-4 shrink-0"
               onChange={(event) =>
                 setAcknowledgedWrite(event.target.checked ? pending : null)
               }

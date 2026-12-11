@@ -2,110 +2,227 @@
 
 @custom-variant dark (&:is(.dark *));
 
+/*
+ * Design tokens from the Claude Design mockups (agent/specs/2026-12-11-dapp-
+ * redesign.md, "Design tokens"). The mockups are light only: `.dark` is our
+ * own palette, and must define every token `:root` does (`--radius` aside).
+ */
 :root {
-  --background: 210 28% 96%;
-  --foreground: 202 25% 12%;
-  --card: 0 0% 100%;
-  --card-foreground: 202 25% 12%;
-  --popover: 0 0% 100%;
-  --popover-foreground: 202 25% 12%;
-  --primary: 216 84% 52%;
-  --primary-foreground: 0 0% 100%;
-  --secondary: 205 26% 93%;
-  --secondary-foreground: 202 25% 12%;
-  --muted: 205 24% 92%;
-  --muted-foreground: 204 12% 43%;
-  --accent: 164 67% 48%;
-  --accent-foreground: 202 25% 12%;
-  --destructive: 6 72% 44%;
-  --destructive-foreground: 0 0% 100%;
-  --warning: 32 85% 38%;
-  --warning-foreground: 0 0% 100%;
-  --border: 205 24% 86%;
-  --input: 205 24% 86%;
-  --ring: 216 84% 52%;
+  /* Ink, page and surfaces */
+  --background: #f4f6fa;
+  --foreground: #0b1b4d;
+  --card: #ffffff;
+  --card-foreground: #0b1b4d;
+  --card-subtle: #fafbfd;
+  --popover: #ffffff;
+  --popover-foreground: #0b1b4d;
+
+  /* Text: secondary (descriptions) and muted (hints, placeholders) */
+  --muted: #eef1f6;
+  --muted-foreground: #59627f;
+  --faint: #9aa2b8;
+
+  /* Primary */
+  --primary: #2551e0;
+  --primary-hover: #1e46c7;
+  --primary-foreground: #ffffff;
+  --primary-soft: #eef2fd;
+
+  --secondary: #eef1f6;
+  --secondary-foreground: #0b1b4d;
+  --accent: #eef2fd;
+  --accent-foreground: #1e46c7;
+
+  /* Status pairs: foreground on its soft background. `--danger` is the
+   * danger text; `--destructive` is the fill of a destructive button, under
+   * `--destructive-foreground`. */
+  --success: #0b6b3f;
+  --success-soft: #e6f5ec;
+  --warning: #8a4b00;
+  --warning-foreground: #ffffff;
+  --warning-soft: #fff4e0;
+  --info: #1e46c7;
+  --info-soft: #eaf0fe;
+  --neutral: #3a4466;
+  --neutral-soft: #eef1f6;
+  --danger: #a8251b;
+  --danger-soft: #fdecea;
+  --destructive: #a8251b;
+  --destructive-foreground: #ffffff;
+
+  /* Status dots: brighter than the text tones (the network badge) */
+  --signal-success: #12a363;
+  --signal-warning: #e59a1a;
+
+  /* Lines */
+  --border: #e3e7ef;
+  --border-strong: #d5dbe7;
+  --input: #d5dbe7;
+  --ring: #2551e0;
+
+  /* Elevation: the dialog backdrop and the shadows' colours */
+  --overlay: rgba(11, 27, 77, 0.45);
+  --shadow-dialog-color: rgba(11, 27, 77, 0.28);
+  --shadow-popover-color: rgba(11, 27, 77, 0.14);
+
+  /* The sign-in page's navy panel and what sits on it */
+  --hero: #0b1b4d;
+  --hero-foreground: #ffffff;
+  --hero-muted: #c9d1ea;
+  --hero-faint: #b4bedd;
+  --hero-chip: #17296a;
+  --hero-icon: #8fb5ff;
+
   --radius: 0.5rem;
 }
 
 .dark {
-  --background: 204 26% 9%;
-  --foreground: 196 31% 94%;
-  --card: 202 25% 12%;
-  --card-foreground: 196 31% 94%;
-  --popover: 202 25% 12%;
-  --popover-foreground: 196 31% 94%;
-  --primary: 216 89% 64%;
-  --primary-foreground: 204 26% 9%;
-  --secondary: 203 20% 18%;
-  --secondary-foreground: 196 31% 94%;
-  --muted: 203 20% 18%;
-  --muted-foreground: 202 15% 69%;
-  --accent: 164 61% 54%;
-  --accent-foreground: 204 26% 9%;
-  --destructive: 6 72% 58%;
-  --destructive-foreground: 0 0% 100%;
-  --warning: 36 92% 62%;
-  --warning-foreground: 204 26% 9%;
-  --border: 203 20% 23%;
-  --input: 203 20% 23%;
-  --ring: 216 89% 64%;
+  --background: #0b1020;
+  --foreground: #e8ecf7;
+  --card: #121933;
+  --card-foreground: #e8ecf7;
+  --card-subtle: #161e3b;
+  --popover: #121933;
+  --popover-foreground: #e8ecf7;
+
+  --muted: #1c2442;
+  --muted-foreground: #a3acc6;
+  --faint: #6e7895;
+
+  /* Darker than the brief's #4C7DFF, so white text keeps 4.5:1. Hover
+   * darkens, for the same reason. */
+  --primary: #3565eb;
+  --primary-hover: #2a55d6;
+  --primary-foreground: #ffffff;
+  --primary-soft: #1a2a5e;
+
+  --secondary: #1c2442;
+  --secondary-foreground: #e8ecf7;
+  --accent: #1a2a5e;
+  --accent-foreground: #8fb5ff;
+
+  --success: #4ade9b;
+  --success-soft: #0f3326;
+  --warning: #f5b65a;
+  --warning-foreground: #0b1020;
+  --warning-soft: #3a2a10;
+  --info: #8fb5ff;
+  --info-soft: #172a57;
+  --neutral: #c3cae0;
+  --neutral-soft: #222b47;
+  --danger: #ff8a80;
+  --danger-soft: #3d1714;
+  /* Darker than the brief's #E5534B, so white text keeps 4.5:1. */
+  --destructive: #cc3d35;
+  --destructive-foreground: #ffffff;
+
+  --signal-success: #4ade9b;
+  --signal-warning: #f5b65a;
+
+  --border: #253052;
+  --border-strong: #33406a;
+  --input: #33406a;
+  --ring: #6a93ff;
+
+  --overlay: rgba(3, 6, 16, 0.72);
+  --shadow-dialog-color: rgba(0, 0, 0, 0.55);
+  --shadow-popover-color: rgba(0, 0, 0, 0.4);
+
+  /* Still navy, and set apart from the near-black page beside it. */
+  --hero: #111c4a;
+  --hero-foreground: #ffffff;
+  --hero-muted: #c9d1ea;
+  --hero-faint: #b4bedd;
+  --hero-chip: #1e3170;
+  --hero-icon: #8fb5ff;
 }
 
 @theme inline {
-  --color-background: hsl(var(--background));
-  --color-foreground: hsl(var(--foreground));
-  --color-card: hsl(var(--card));
-  --color-card-foreground: hsl(var(--card-foreground));
-  --color-popover: hsl(var(--popover));
-  --color-popover-foreground: hsl(var(--popover-foreground));
-  --color-primary: hsl(var(--primary));
-  --color-primary-foreground: hsl(var(--primary-foreground));
-  --color-secondary: hsl(var(--secondary));
-  --color-secondary-foreground: hsl(var(--secondary-foreground));
-  --color-muted: hsl(var(--muted));
-  --color-muted-foreground: hsl(var(--muted-foreground));
-  --color-accent: hsl(var(--accent));
-  --color-accent-foreground: hsl(var(--accent-foreground));
-  --color-destructive: hsl(var(--destructive));
-  --color-destructive-foreground: hsl(var(--destructive-foreground));
-  --color-warning: hsl(var(--warning));
-  --color-warning-foreground: hsl(var(--warning-foreground));
-  --color-border: hsl(var(--border));
-  --color-input: hsl(var(--input));
-  --color-ring: hsl(var(--ring));
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-card-subtle: var(--card-subtle);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-faint: var(--faint);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary-soft: var(--primary-soft);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-warning-soft: var(--warning-soft);
+  --color-info: var(--info);
+  --color-info-soft: var(--info-soft);
+  --color-neutral: var(--neutral);
+  --color-neutral-soft: var(--neutral-soft);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-signal-success: var(--signal-success);
+  --color-signal-warning: var(--signal-warning);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-overlay: var(--overlay);
+  --color-hero: var(--hero);
+  --color-hero-foreground: var(--hero-foreground);
+  --color-hero-muted: var(--hero-muted);
+  --color-hero-faint: var(--hero-faint);
+  --color-hero-chip: var(--hero-chip);
+  --color-hero-icon: var(--hero-icon);
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
+  /* next/font writes --font-plex-sans / --font-plex-mono on <html>
+   * (app/layout.tsx); distinct names, so these never refer to themselves. */
+  --font-sans: var(--font-plex-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-plex-mono), ui-monospace, monospace;
 }
 
-* {
-  border-color: hsl(var(--border));
+@theme inline {
+  --shadow-dialog: 0 24px 64px var(--shadow-dialog-color);
+  --shadow-popover: 0 16px 40px var(--shadow-popover-color);
 }
 
-html {
-  scroll-behavior: smooth;
-}
+/* In the base layer, not unlayered: unlayered rules beat every Tailwind
+ * utility, so `button { font: inherit }` and `* { border-color }` silently
+ * cancelled `text-sm`, `font-semibold` and `border-border-strong` on every
+ * button, input and bordered element. */
+@layer base {
+  * {
+    border-color: var(--border);
+  }
 
-body {
-  min-width: 320px;
-  min-height: 100vh;
-  background: hsl(var(--background));
-  color: hsl(var(--foreground));
-  font-family:
-    Inter,
-    ui-sans-serif,
-    system-ui,
-    -apple-system,
-    BlinkMacSystemFont,
-    'Segoe UI',
-    sans-serif;
-}
+  html {
+    scroll-behavior: smooth;
+  }
 
-button,
-input {
-  font: inherit;
-}
+  body {
+    min-width: 320px;
+    min-height: 100vh;
+    background: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-plex-sans), ui-sans-serif, system-ui, sans-serif;
+  }
 
-code {
-  overflow-wrap: anywhere;
+  button,
+  input {
+    font: inherit;
+  }
+
+  code {
+    overflow-wrap: anywhere;
+  }
 }
