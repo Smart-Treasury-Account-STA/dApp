@@ -1,3 +1,4 @@
+import { errorMessage } from '@/lib/errorMessage'
 import type { PolicyProbeReason, PolicyProbeVerdict, ProbeInput } from '@/types'
 
 export type { PolicyProbeReason }
@@ -49,9 +50,7 @@ export async function probePolicy(
     await simulate(input)
     return { allowed: true }
   } catch (error) {
-    return classifyProbeFailure(
-      error instanceof Error ? error.message : String(error)
-    )
+    return classifyProbeFailure(errorMessage(error))
   }
 }
 

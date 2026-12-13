@@ -20,6 +20,7 @@ import {
 } from '@/components/shell/menu'
 import { Button } from '@/components/ui/button'
 import { explorerUrl, shortAddress } from '@/lib/display'
+import { errorMessage } from '@/lib/errorMessage'
 import { walletDisplayName } from '@/lib/shell'
 import { useWallet } from '@/providers/wallet-provider'
 
@@ -33,7 +34,7 @@ export function useConnectWallet() {
   return () =>
     connect().catch((error) => {
       toast.error('Connection failed', {
-        description: error instanceof Error ? error.message : String(error),
+        description: errorMessage(error),
       })
     })
 }

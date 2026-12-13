@@ -1,4 +1,5 @@
 import { STELLAR_CONFIG } from '@/config'
+import { toError } from '@/lib/errorMessage'
 import {
   classifyWalletNetwork,
   walletNetworkMismatchMessage,
@@ -106,6 +107,20 @@ type WalletKitHandle = {
 
 let kitHandle: WalletKitHandle | null = null
 
+/**
+ * Runs a wallet kit call and rethrows what it rejects with as an `Error`.
+ * Kit modules reject with plain `{ code, message, ext }` objects
+ * (`parseError` in kit 1.9.5), which every `instanceof Error` check and
+ * `String()` downstream turned into "[object Object]".
+ */
+async function fromWallet<T>(call: () => Promise<T>): Promise<T> {
+  try {
+    return await call()
+  } catch (error) {
+    throw toError(error)
+  }
+}
+
 type ModalCapableKit = Pick<WalletKit, 'openModal' | 'setWallet'>
 
 /**
@@ -166,7 +181,7 @@ export async function connectWallet(): Promise<WalletState> {
     kitHandle = { kit, selectedWalletId: pickedWalletId }
   }
 
-  const addressResult = await kit.getAddress()
+  const addressResult = await fromWallet(() => kit.getAddress())
   const address =
     typeof addressResult === 'string'
       ? addressResult
@@ -278,15 +293,19 @@ export async function signAuthEntry(preimageXdr: string, address: string) {
   if (!kitHandle?.kit) {
     throw new Error('No wallet is connected.')
   }
-  if (typeof kitHandle.kit.signAuthEntry !== 'function') {
+  const { kit } = kitHandle
+  if (typeof kit.signAuthEntry !== 'function') {
     throw new Error('Connected wallet does not expose signAuthEntry.')
   }
+  const sign = kit.signAuthEntry.bind(kit)
   await assertWalletNetwork()
 
-  const result = await kitHandle.kit.signAuthEntry(preimageXdr, {
-    address,
-    networkPassphrase: STELLAR_CONFIG.networkPassphrase,
-  })
+  const result = await fromWallet(() =>
+    sign(preimageXdr, {
+      address,
+      networkPassphrase: STELLAR_CONFIG.networkPassphrase,
+    })
+  )
   if (typeof result === 'string') {
     return { signature: result }
   }
@@ -312,17 +331,21 @@ export async function signMessage(message: string, address: string) {
   if (!kitHandle?.kit) {
     throw new Error('No wallet is connected.')
   }
-  if (typeof kitHandle.kit.signMessage !== 'function') {
+  const { kit } = kitHandle
+  if (typeof kit.signMessage !== 'function') {
     throw new Error(
       'This wallet cannot sign messages. Connect a wallet that supports message signing to continue.'
     )
   }
+  const sign = kit.signMessage.bind(kit)
   await assertWalletNetwork()
 
-  const result = await kitHandle.kit.signMessage(message, {
-    address,
-    networkPassphrase: STELLAR_CONFIG.networkPassphrase,
-  })
+  const result = await fromWallet(() =>
+    sign(message, {
+      address,
+      networkPassphrase: STELLAR_CONFIG.networkPassphrase,
+    })
+  )
   const signedMessage =
     typeof result === 'string' ? result : result?.signedMessage
   if (!signedMessage) {
@@ -348,15 +371,19 @@ export async function signTransaction(transactionXdr: string, address: string) {
   if (!kitHandle?.kit) {
     throw new Error('No wallet is connected.')
   }
-  if (typeof kitHandle.kit.signTransaction !== 'function') {
+  const { kit } = kitHandle
+  if (typeof kit.signTransaction !== 'function') {
     throw new Error('Connected wallet does not expose signTransaction.')
   }
+  const sign = kit.signTransaction.bind(kit)
   await assertWalletNetwork()
 
-  const result = await kitHandle.kit.signTransaction(transactionXdr, {
-    address,
-    networkPassphrase: STELLAR_CONFIG.networkPassphrase,
-  })
+  const result = await fromWallet(() =>
+    sign(transactionXdr, {
+      address,
+      networkPassphrase: STELLAR_CONFIG.networkPassphrase,
+    })
+  )
   if (typeof result === 'string') {
     return { xdr: result }
   }

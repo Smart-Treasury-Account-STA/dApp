@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm'
 
 import { getDb } from '@/lib/db'
 import { relayerAlerts } from '@/lib/db/schema'
+import { errorMessage } from '@/lib/errorMessage'
 import type { RelayerRunError } from '@/lib/relayer/types'
 
 /**
@@ -83,7 +84,7 @@ export async function sendRelayerAlert(
     return 'sent'
   } catch (error) {
     console.error(
-      `[relayer alert] could not send ${alert.kind}: ${error instanceof Error ? error.message : String(error)}`
+      `[relayer alert] could not send ${alert.kind}: ${errorMessage(error)}`
     )
     return 'failed'
   }

@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 
+import { errorMessage } from '@/lib/errorMessage'
 import { requireTreasuryAccess } from '@/lib/relayer/auth'
 import { executeRelayerJobById } from '@/lib/relayer/executor'
 import {
@@ -35,7 +36,7 @@ export async function POST(
     if (error instanceof RelayerConfigError) {
       return relayerConfigErrorResponse(error)
     }
-    const message = error instanceof Error ? error.message : String(error)
+    const message = errorMessage(error)
     const status = message.includes('Unauthorized')
       ? 401
       : message.includes('RELAYER_ADMIN_TOKEN')

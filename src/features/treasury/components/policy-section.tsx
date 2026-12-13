@@ -33,6 +33,7 @@ import {
 } from '@/features/treasury/writeDrafts'
 import { assetUnitProblem } from '@/lib/amount'
 import type { ContractSet } from '@/lib/env'
+import { errorMessage } from '@/lib/errorMessage'
 import { findAmountCap, probePolicy } from '@/lib/policyProbe'
 import { describeReceipt } from '@/lib/receipt'
 import {
@@ -127,7 +128,7 @@ export function PolicySection({
       onNotice({
         ok: false,
         title: 'Check failed',
-        detail: error instanceof Error ? error.message : String(error),
+        detail: errorMessage(error),
       }),
   })
 
@@ -171,7 +172,7 @@ export function PolicySection({
       onNotice({
         ok: false,
         title: 'Policy write rejected before signing',
-        detail: error instanceof Error ? error.message : String(error),
+        detail: errorMessage(error),
       }),
   })
 
@@ -198,7 +199,7 @@ export function PolicySection({
       onNotice({
         ok: false,
         title: 'Policy write failed',
-        detail: error instanceof Error ? error.message : String(error),
+        detail: errorMessage(error),
       })
       setPending(null)
     },
@@ -211,7 +212,7 @@ export function PolicySection({
       onNotice({
         ok: false,
         title: 'Invalid input',
-        detail: error instanceof Error ? error.message : String(error),
+        detail: errorMessage(error),
       })
     }
   }

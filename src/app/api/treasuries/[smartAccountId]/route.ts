@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 
+import { errorMessage } from '@/lib/errorMessage'
 import { getTreasury } from '@/lib/treasuryRegistry/store'
 import { toTreasuryLinks } from '@/lib/treasuryRegistry/types'
 import {
@@ -34,7 +35,7 @@ export async function GET(
     if (error instanceof TreasuryCodeError) {
       return NextResponse.json({ error: error.message }, { status: 409 })
     }
-    const message = error instanceof Error ? error.message : String(error)
+    const message = errorMessage(error)
     return NextResponse.json(
       {
         error: `This treasury's contract code could not be checked right now, so it was not opened: ${message}`,

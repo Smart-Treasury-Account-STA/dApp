@@ -1,5 +1,6 @@
 import { StrKey } from '@stellar/stellar-sdk'
 
+import { errorMessage } from '@/lib/errorMessage'
 import { truncateAddress } from '@/lib/format'
 
 /**
@@ -139,7 +140,7 @@ export function readAmountField(
   } catch (error) {
     return {
       units: '',
-      error: error instanceof Error ? error.message : String(error),
+      error: errorMessage(error),
     }
   }
 }

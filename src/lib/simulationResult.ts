@@ -1,3 +1,4 @@
+import { errorMessage } from '@/lib/errorMessage'
 import type { SimulationResult } from '@/types'
 
 /**
@@ -23,7 +24,7 @@ export function validationFailure(
     return {
       ok: false,
       title: 'Check the form before simulating',
-      detail: error instanceof Error ? error.message : String(error),
+      detail: errorMessage(error),
     }
   }
 }

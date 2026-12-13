@@ -18,6 +18,7 @@ import { validateAssetRuleDraft } from '@/features/treasury/writeDrafts'
 import { assetUnitProblem, formatAmount } from '@/lib/amount'
 import { walletApprovalsLabel } from '@/lib/display'
 import type { ContractSet } from '@/lib/env'
+import { errorMessage } from '@/lib/errorMessage'
 import type { Token } from '@/lib/tokens'
 import { setAssetRuleOperation } from '@/lib/treasuryWrites'
 import type { WriteOperation } from '@/lib/treasuryWrites'
@@ -104,7 +105,7 @@ function LimitForm({
       if (!operation) throw new Error(problem ?? 'Enter a limit.')
       onContinue(operation)
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : String(caught))
+      setError(errorMessage(caught))
     }
   }
 

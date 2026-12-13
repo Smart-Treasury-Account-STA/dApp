@@ -61,6 +61,7 @@ import {
 } from '@/lib/authScope'
 import { decodeContextRule } from '@/lib/contextRules'
 import type { ContractSet } from '@/lib/env'
+import { errorMessage } from '@/lib/errorMessage'
 import { describeSimulationFailure } from '@/lib/format'
 import type { LedgerClock } from '@/lib/ledgerClock'
 import { classifyProbeFailure, isWholePaymentReason } from '@/lib/policyProbe'
@@ -705,7 +706,7 @@ export async function loadAssetHolding(
           ? BigInt(result.value)
           : null
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
+    const message = errorMessage(error)
     // #13 is the token's TrustlineMissing -- verified against the live testnet
     // SAC, alongside #8/#10/#11 (see explainContractError's own note).
     missing = /Error\(Contract, #13\)/.test(message)
@@ -1308,7 +1309,7 @@ export async function simulatePolicy(
       detail: `Asset, destination, amount, operation, and expected policy version are accepted on ${NETWORK.name}.`,
     }
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
+    const message = errorMessage(error)
     const failure = describeSimulationFailure(message)
     return {
       ok: false,
@@ -1353,7 +1354,7 @@ export async function simulateSplitPolicy(
         )
       )
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
+      const message = errorMessage(error)
       const failure = describeSimulationFailure(message)
       // Only `destination` and `amount` belong to the entry being checked. The
       // asset, the operation and the policy version are the same for every
@@ -1418,7 +1419,7 @@ export async function simulateTransfer(
         'The unsigned transfer invocation is structurally valid. Final submission still requires SmartAccount custom auth entries.',
     }
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
+    const message = errorMessage(error)
     const failure = describeSimulationFailure(message)
     return {
       ok: false,
@@ -1466,7 +1467,7 @@ export async function simulateSplit(
         'The unsigned split invocation is structurally valid. Final submission still requires SmartAccount custom auth entries.',
     }
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
+    const message = errorMessage(error)
     const failure = describeSimulationFailure(message)
     return {
       ok: false,
@@ -1518,7 +1519,7 @@ export async function simulateSchedule(
         'The scheduled intent shape is valid. The contract will pin current policy version and adapter at creation.',
     }
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
+    const message = errorMessage(error)
     const failure = describeSimulationFailure(message)
     return {
       ok: false,

@@ -8,6 +8,7 @@ import { Badge } from '@/components/ui/badge'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { NETWORK, STELLAR_CONFIG } from '@/config'
+import { errorMessage } from '@/lib/errorMessage'
 import type { RelayerJobRecord } from '@/lib/relayer/types'
 import type { ExecutionStep, NetworkHealth, SimulationResult } from '@/types'
 
@@ -128,7 +129,7 @@ export function renderQueryFallback({
         result={{
           ok: false,
           title: errorTitle,
-          detail: error instanceof Error ? error.message : String(error),
+          detail: errorMessage(error),
         }}
       />
     )

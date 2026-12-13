@@ -40,6 +40,7 @@ import {
 import { deployAccount } from '@/lib/deployAccount'
 import { shortAddress } from '@/lib/display'
 import type { ContractSet } from '@/lib/env'
+import { errorMessage } from '@/lib/errorMessage'
 import { truncateAddress } from '@/lib/format'
 import { treasuryHref } from '@/lib/shell'
 import { supportedTokens } from '@/lib/tokens'
@@ -69,7 +70,7 @@ class RegistrationFailedAfterDeployError extends Error {
     public readonly input: CreateTreasuryInput,
     cause: unknown
   ) {
-    super(cause instanceof Error ? cause.message : String(cause))
+    super(errorMessage(cause))
   }
 }
 
@@ -212,7 +213,7 @@ export function TreasuryList() {
         return
       }
       toast.error('Registration failed', {
-        description: error instanceof Error ? error.message : String(error),
+        description: errorMessage(error),
         action: {
           label: 'Retry',
           onClick: () => registerMutation.mutate(input),
@@ -245,7 +246,10 @@ export function TreasuryList() {
     onMutate: () => {
       toast.info('Deploying treasury', {
         description:
-          'Approve six authorization prompts in your wallet — one per contract this deploys and wires together.',
+          // One envelope signature: the wallet is the transaction's source,
+          // so every require_auth() in deploy_account is covered by it
+          // (measured on testnet, 2026-12-13: 0 auth entries, 1 envelope).
+          'Approve the transaction in your wallet. It creates the treasury and its five contracts in one step.',
       })
     },
     onSuccess: (treasury) => {
@@ -275,7 +279,7 @@ export function TreasuryList() {
         return
       }
       toast.error('Deployment failed', {
-        description: error instanceof Error ? error.message : String(error),
+        description: errorMessage(error),
       })
     },
   })

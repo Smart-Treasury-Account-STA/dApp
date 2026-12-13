@@ -44,6 +44,7 @@ import {
 import { assetUnitProblem, describeAmount } from '@/lib/amount'
 import { LEDGER_CLOSE_SECONDS } from '@/lib/constants'
 import type { ContractSet } from '@/lib/env'
+import { errorMessage } from '@/lib/errorMessage'
 import { makeIntentId, truncateAddress } from '@/lib/format'
 import {
   describeLedgerOffset,
@@ -245,7 +246,7 @@ export function ScheduleSection({
       onNotice({
         ok: false,
         title: 'Schedule submission failed',
-        detail: error instanceof Error ? error.message : String(error),
+        detail: errorMessage(error),
       })
     },
   })
@@ -293,7 +294,7 @@ export function ScheduleSection({
       onNotice({
         ok: false,
         title: 'Could not queue relayer job',
-        detail: error instanceof Error ? error.message : String(error),
+        detail: errorMessage(error),
       })
     },
   })
@@ -330,7 +331,7 @@ export function ScheduleSection({
       onNotice({
         ok: false,
         title: 'Could not queue relayer job',
-        detail: error instanceof Error ? error.message : String(error),
+        detail: errorMessage(error),
       })
     },
   })
@@ -373,7 +374,7 @@ export function ScheduleSection({
       onNotice({
         ok: false,
         title: 'Cancellation failed',
-        detail: error instanceof Error ? error.message : String(error),
+        detail: errorMessage(error),
       })
     },
   })
@@ -408,7 +409,7 @@ export function ScheduleSection({
       onNotice({
         ok: false,
         title: 'Ledger lookup failed',
-        detail: error instanceof Error ? error.message : String(error),
+        detail: errorMessage(error),
       })
     }
   }

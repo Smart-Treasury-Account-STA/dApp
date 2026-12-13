@@ -14,6 +14,7 @@ import {
 import { useTreasuryAuthority } from '@/features/treasury/queries'
 import { validateGuardianDraft } from '@/features/treasury/writeDrafts'
 import type { ContractSet } from '@/lib/env'
+import { errorMessage } from '@/lib/errorMessage'
 import { truncateAddress } from '@/lib/format'
 import { describeReceipt } from '@/lib/receipt'
 import { checkIsGuardian } from '@/lib/stellarClient'
@@ -62,7 +63,7 @@ export function GuardiansSection({
       onNotice({
         ok: false,
         title: 'Could not register guardian',
-        detail: error instanceof Error ? error.message : String(error),
+        detail: errorMessage(error),
       })
     },
   })
@@ -79,7 +80,7 @@ export function GuardiansSection({
       onNotice({
         ok: false,
         title: 'Guardian check failed',
-        detail: error instanceof Error ? error.message : String(error),
+        detail: errorMessage(error),
       })
     },
   })

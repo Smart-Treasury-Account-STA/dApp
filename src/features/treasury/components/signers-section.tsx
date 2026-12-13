@@ -35,6 +35,7 @@ import {
   validateSignerDraft,
 } from '@/features/treasury/writeDrafts'
 import type { ContractSet } from '@/lib/env'
+import { errorMessage } from '@/lib/errorMessage'
 import { explainSmartAccountError, truncateAddress } from '@/lib/format'
 import { describeReceipt } from '@/lib/receipt'
 import { loadSignerId, simulateWriteOperation } from '@/lib/stellarClient'
@@ -543,10 +544,7 @@ export function SignersSection({
                         onNotice({
                           ok: false,
                           title: 'Invalid input',
-                          detail:
-                            error instanceof Error
-                              ? error.message
-                              : String(error),
+                          detail: errorMessage(error),
                         })
                       }
                     }}
@@ -615,10 +613,7 @@ export function SignersSection({
                       onNotice({
                         ok: false,
                         title: 'Invalid input',
-                        detail:
-                          error instanceof Error
-                            ? error.message
-                            : String(error),
+                        detail: errorMessage(error),
                       })
                     }
                   }}

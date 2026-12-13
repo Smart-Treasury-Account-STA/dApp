@@ -1,5 +1,7 @@
 'use client'
 
+import Image from 'next/image'
+
 import {
   ArrowRight,
   CalendarDays,
@@ -10,12 +12,14 @@ import {
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 
+import stellarWordmark from '@/assets/stellar-wordmark-white.png'
 import { NetworkBadge } from '@/components/shell/network-badge'
 import { StaLogo } from '@/components/shell/sta-logo'
 import { ThemeToggle } from '@/components/shell/theme-toggle'
 import { useConnectWallet } from '@/components/shell/wallet-menu'
 import { Button } from '@/components/ui/button'
-import { offeredWalletsText } from '@/lib/shell'
+import { WALLET_LOGOS } from '@/features/access/walletLogos'
+import { offeredWallets, offeredWalletsText } from '@/lib/shell'
 
 const FEATURES: { icon: LucideIcon; title: string; text: string }[] = [
   {
@@ -42,16 +46,21 @@ const FEATURES: { icon: LucideIcon; title: string; text: string }[] = [
 
 /**
  * Sign in, as `SignIn.dc.html`: the product on the left, Connect wallet on
- * the right. The mockup's wallet and Stellar logos are not in this
- * repository and are left out; the wallet list names what the chooser
- * actually offers (`lib/wallet.ts`), which is not the mockup's list.
+ * the right. The wallet list shows what the chooser actually offers
+ * (`lib/wallet.ts`), which is not the mockup's list: Ledger and
+ * WalletConnect are not installed.
+ *
+ * Two columns from 1024 px. The Connect panel fills the viewport's height
+ * and stays there while the product column scrolls, its header floating so
+ * the task sits at the true centre. Below 1024 px the columns stack with
+ * Connect first, so the one thing to do is never below the fold.
  */
 export function SignIn() {
   const connectWallet = useConnectWallet()
 
   return (
-    <div className="bg-background text-foreground flex min-h-screen flex-wrap">
-      <section className="bg-hero text-hero-foreground flex flex-[1_1_520px] flex-col justify-between gap-12 px-16 py-14 max-sm:px-6 max-sm:py-10">
+    <div className="bg-background text-foreground grid min-h-screen lg:grid-cols-2">
+      <section className="bg-hero text-hero-foreground order-2 flex flex-col justify-between gap-12 px-16 py-14 max-sm:px-6 max-sm:py-10 lg:order-1 lg:min-h-screen">
         <div className="flex items-center gap-3.5">
           <StaLogo height={38} tone="dark" />
           <div className="flex flex-col gap-[3px]">
@@ -95,53 +104,74 @@ export function SignIn() {
           </div>
         </div>
 
-        <span className="text-hero-muted text-sm">Built on Stellar</span>
+        <span className="text-hero-muted inline-flex items-center gap-[7px] text-sm">
+          Built on
+          <Image alt="Stellar" className="h-3.5 w-auto" src={stellarWordmark} />
+        </span>
       </section>
 
-      <section className="flex flex-[1_1_560px] flex-col px-10 py-8 max-sm:px-4">
-        <div className="flex items-center justify-end gap-3">
+      <section className="relative order-1 flex min-h-svh items-center justify-center px-10 py-24 max-sm:px-4 lg:sticky lg:top-0 lg:order-2 lg:h-screen lg:min-h-0">
+        <div className="absolute top-8 right-10 flex items-center gap-3 max-sm:right-4">
           <ThemeToggle />
           <NetworkBadge />
         </div>
-        <div className="flex flex-1 items-center justify-center py-6">
-          <div className="flex flex-col items-center text-center">
-            <div className="bg-primary-soft border-info/15 flex size-20 items-center justify-center rounded-[20px] border">
-              <Wallet
-                aria-hidden
-                className="text-info"
-                size={34}
-                strokeWidth={1.7}
-              />
-            </div>
-            <h1 className="mt-7 mb-2.5 text-[32px] leading-[1.15] font-semibold tracking-[-0.015em]">
-              Connect your wallet
-            </h1>
-            <p className="text-neutral m-0 max-w-[440px] text-base leading-normal">
-              Sign in with your Stellar wallet to manage your treasuries.
-            </p>
-            <Button
-              className="mt-7 h-[50px] gap-2.5 rounded-xl px-6 text-[15px]"
-              onClick={() => void connectWallet()}
-            >
-              <Wallet aria-hidden size={18} strokeWidth={2} />
-              Connect wallet
-              <ArrowRight aria-hidden size={16} strokeWidth={2} />
-            </Button>
-            <span className="text-muted-foreground mt-3 inline-flex items-center gap-1.5 text-[13px]">
-              <Lock aria-hidden size={13} strokeWidth={2} />
-              Your keys never leave your wallet.
+        <div className="flex w-full max-w-[480px] flex-col items-center text-center">
+          <div className="bg-primary-soft border-info/15 flex size-20 items-center justify-center rounded-[20px] border">
+            <Wallet
+              aria-hidden
+              className="text-info"
+              size={34}
+              strokeWidth={1.7}
+            />
+          </div>
+          <h1 className="mt-7 mb-2.5 text-[32px] leading-[1.15] font-semibold tracking-[-0.015em]">
+            Connect your wallet
+          </h1>
+          <p className="text-neutral m-0 max-w-[440px] text-base leading-normal">
+            Sign in with your Stellar wallet to manage your treasuries.
+          </p>
+          <Button
+            className="mt-7 h-[50px] gap-2.5 rounded-xl px-6 text-[15px]"
+            onClick={() => void connectWallet()}
+          >
+            <Wallet aria-hidden size={18} strokeWidth={2} />
+            Connect wallet
+            <ArrowRight aria-hidden size={16} strokeWidth={2} />
+          </Button>
+          <span className="text-muted-foreground mt-3 inline-flex items-center gap-1.5 text-[13px]">
+            <Lock aria-hidden size={13} strokeWidth={2} />
+            Your keys never leave your wallet.
+          </span>
+          <div className="mt-10 flex flex-col items-center gap-2.5">
+            <span className="text-neutral text-[13px] font-medium">
+              Compatible wallets
             </span>
-            <div className="mt-10 flex flex-col items-center gap-2.5">
-              <span className="text-neutral text-[13px] font-medium">
-                Compatible wallets
-              </span>
-              <span className="text-muted-foreground text-[13px]">
-                {offeredWalletsText()}
-              </span>
-            </div>
+            <WalletLogos />
+            <span className="text-muted-foreground text-[13px]">
+              {offeredWalletsText()}
+            </span>
           </div>
         </div>
       </section>
     </div>
+  )
+}
+
+/** The offered wallets' logos, overlapping as in the mockup. Decorative:
+ * the sentence under them names the same wallets. */
+function WalletLogos() {
+  return (
+    <span aria-hidden className="flex items-center">
+      {offeredWallets().map(({ id, name }, index, wallets) => (
+        <Image
+          alt=""
+          className="border-background relative -ml-2.5 size-8 rounded-full border-2 first:ml-0"
+          key={id}
+          src={WALLET_LOGOS[id]}
+          style={{ zIndex: wallets.length - index }}
+          title={name}
+        />
+      ))}
+    </span>
   )
 }

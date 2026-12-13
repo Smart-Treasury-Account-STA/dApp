@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 
 import { StrKey } from '@stellar/stellar-sdk'
 
+import { errorMessage } from '@/lib/errorMessage'
 import {
   TreasuryConflictError,
   createTreasury,
@@ -84,7 +85,7 @@ export async function POST(request: Request) {
         { status: 403 }
       )
     }
-    const message = error instanceof Error ? error.message : String(error)
+    const message = errorMessage(error)
     const status = message.includes('could not be verified') ? 403 : 400
     return NextResponse.json({ error: message }, { status })
   }

@@ -1,5 +1,6 @@
 import type { AssetRule } from '@/lib/assetRule'
 import { formatTokenAmount } from '@/lib/display'
+import { errorMessage } from '@/lib/errorMessage'
 import { explainContractError } from '@/lib/format'
 
 /** A read as the Security page receives it: a TanStack query's `status`
@@ -108,7 +109,7 @@ export function emergencyState({
  * (a refused wallet prompt, a network fault) is passed through as raised.
  */
 export function describeWriteError(error: unknown): string {
-  const message = error instanceof Error ? error.message : String(error)
+  const message = errorMessage(error)
   const contractError = /Error\(Contract, #\d+\)/.exec(message)
   if (!contractError) return message
   return explainContractError(contractError[0]) ?? message

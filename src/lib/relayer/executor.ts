@@ -10,6 +10,7 @@ import {
 import type { NetworkConfig } from 'sta-sdk'
 
 import { STELLAR_CONFIG, toNetworkConfig } from '@/config'
+import { errorMessage } from '@/lib/errorMessage'
 import { truncateAddress } from '@/lib/format'
 import { sendRelayerAlert } from '@/lib/relayer/alerts'
 import { readExecutorBalanceXlm } from '@/lib/relayer/executorBalance'
@@ -426,10 +427,6 @@ function releaseClaim(job: RelayerJobRecord, error: unknown) {
     txHash: undefined,
     ...failureFields(current, now),
   }))
-}
-
-function errorMessage(error: unknown) {
-  return error instanceof Error ? error.message : String(error)
 }
 
 export async function executeRelayerJob(job: RelayerJobRecord) {

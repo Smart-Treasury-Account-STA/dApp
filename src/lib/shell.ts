@@ -120,6 +120,11 @@ export function walletDisplayName(walletId: string | null): string {
   return known ? known[1] : walletId
 }
 
+/** The wallets the chooser offers, in the order it lists them. */
+export function offeredWallets(): ReadonlyArray<{ id: string; name: string }> {
+  return WALLET_NAMES.map(([id, name]) => ({ id, name }))
+}
+
 /** The sign-in page's list of compatible wallets, as one sentence. */
 export function offeredWalletsText(): string {
   const names = WALLET_NAMES.map(([, name]) => name)

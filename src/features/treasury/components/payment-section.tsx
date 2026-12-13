@@ -23,6 +23,7 @@ import { useAssetHolding, useAssetUnit } from '@/features/treasury/queries'
 import { assetUnitProblem, describeAmount } from '@/lib/amount'
 import { describeAssetReadiness, totalRequested } from '@/lib/assetHolding'
 import type { ContractSet } from '@/lib/env'
+import { errorMessage } from '@/lib/errorMessage'
 import { makeNonce, truncateAddress } from '@/lib/format'
 import { describeReceipt } from '@/lib/receipt'
 import { simulationSourceAddress } from '@/lib/simulationSource'
@@ -114,7 +115,7 @@ export function PaymentSection({
       onNotice({
         ok: false,
         title: 'Payment submission failed',
-        detail: error instanceof Error ? error.message : String(error),
+        detail: errorMessage(error),
       })
     },
   })
@@ -144,7 +145,7 @@ export function PaymentSection({
       onNotice({
         ok: false,
         title: 'Nonce check failed',
-        detail: error instanceof Error ? error.message : String(error),
+        detail: errorMessage(error),
       })
     }
   }

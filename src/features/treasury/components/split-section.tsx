@@ -24,6 +24,7 @@ import { useAssetHolding, useAssetUnit } from '@/features/treasury/queries'
 import { assetUnitProblem, describeAmount } from '@/lib/amount'
 import { describeAssetReadiness, totalRequested } from '@/lib/assetHolding'
 import type { ContractSet } from '@/lib/env'
+import { errorMessage } from '@/lib/errorMessage'
 import { makeNonce } from '@/lib/format'
 import { describeReceipt } from '@/lib/receipt'
 import { simulationSourceAddress } from '@/lib/simulationSource'
@@ -127,7 +128,7 @@ export function SplitSection({
       onNotice({
         ok: false,
         title: 'Split submission failed',
-        detail: error instanceof Error ? error.message : String(error),
+        detail: errorMessage(error),
       })
     },
   })
