@@ -14,6 +14,7 @@ import type { LucideIcon } from 'lucide-react'
 
 import stellarWordmark from '@/assets/stellar-wordmark-white.png'
 import { NetworkBadge } from '@/components/shell/network-badge'
+import { SiteHomeLink } from '@/components/shell/site-home-link'
 import { StaLogo } from '@/components/shell/sta-logo'
 import { ThemeToggle } from '@/components/shell/theme-toggle'
 import { useConnectWallet } from '@/components/shell/wallet-menu'
@@ -61,7 +62,7 @@ export function SignIn() {
   return (
     <div className="bg-background text-foreground grid min-h-screen lg:grid-cols-2">
       <section className="bg-hero text-hero-foreground order-2 flex flex-col justify-between gap-12 px-16 py-14 max-sm:px-6 max-sm:py-10 lg:order-1 lg:min-h-screen">
-        <div className="flex items-center gap-3.5">
+        <SiteHomeLink className="flex items-center gap-3.5 self-start">
           <StaLogo height={38} tone="dark" />
           <div className="flex flex-col gap-[3px]">
             <span className="text-[22px] font-semibold tracking-[0.3em]">
@@ -71,7 +72,7 @@ export function SignIn() {
               Smart Treasury Account
             </span>
           </div>
-        </div>
+        </SiteHomeLink>
 
         <div className="flex max-w-[520px] flex-col gap-8">
           {/* An h2: the page's one h1 is the task, "Connect your wallet". */}

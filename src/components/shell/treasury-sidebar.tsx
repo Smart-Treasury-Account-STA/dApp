@@ -20,6 +20,7 @@ import type { LucideIcon } from 'lucide-react'
 
 import { Menu, MenuLink, MenuSeparator } from '@/components/shell/menu'
 import { RoleBadge } from '@/components/shell/role-badge'
+import { SiteHomeLink } from '@/components/shell/site-home-link'
 import { StaWordmark } from '@/components/shell/sta-logo'
 import {
   useContextRules,
@@ -93,9 +94,11 @@ export function TreasurySidebar({ page }: { page: TreasuryPage | null }) {
 
   return (
     <aside className="border-border bg-card flex flex-col gap-6 px-4 py-6 max-lg:border-b lg:sticky lg:top-0 lg:z-20 lg:h-screen lg:w-[248px] lg:shrink-0 lg:border-r">
-      <Link aria-label="My treasuries" className="px-2" href="/treasuries">
+      {/* The logo goes to the site's home page; "All treasuries" in the
+          menu below goes back to the list. */}
+      <SiteHomeLink className="px-2">
         <StaWordmark />
-      </Link>
+      </SiteHomeLink>
 
       <Menu
         trigger={({ ariaProps, toggle }) => (
@@ -172,7 +175,7 @@ export function TreasurySidebar({ page }: { page: TreasuryPage | null }) {
               <LayoutGrid aria-hidden size={16} strokeWidth={1.8} />
               All treasuries
             </MenuLink>
-            {/* Navigates only: creating a treasury (six wallet approvals)
+            {/* Navigates only: creating a treasury (one wallet approval)
                 starts from the My treasuries page, never from here. */}
             <MenuLink className="text-info" href="/treasuries" onSelect={close}>
               <Plus aria-hidden size={16} strokeWidth={2.2} />
