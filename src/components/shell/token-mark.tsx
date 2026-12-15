@@ -1,9 +1,18 @@
+import Image from 'next/image'
+
+import { TOKEN_LOGOS } from '@/components/shell/tokenLogos'
 import { cn } from '@/lib/utils'
 
+function logoFor(symbol: string) {
+  return Object.hasOwn(TOKEN_LOGOS, symbol)
+    ? TOKEN_LOGOS[symbol as keyof typeof TOKEN_LOGOS]
+    : undefined
+}
+
 /**
- * A token's round mark: its symbol's first letter on the primary tint. The
- * mockups' token logos are not part of this repository, so no logo is
- * imitated here.
+ * A token's logo, as the mockups show it (32 px on Overview and Security,
+ * 20 px inline). A token without a logo gets its symbol's first letter on
+ * the primary tint. Decorative: the symbol is always printed beside it.
  */
 export function TokenMark({
   className,
@@ -14,6 +23,25 @@ export function TokenMark({
   size?: number
   symbol: string
 }) {
+  const logo = logoFor(symbol)
+  if (logo) {
+    return (
+      <Image
+        alt=""
+        aria-hidden
+        className={cn(
+          'shrink-0 object-contain',
+          // The XLM mark is black on transparent: white on the dark theme.
+          symbol === 'XLM' && 'dark:invert',
+          className
+        )}
+        height={size}
+        src={logo}
+        style={{ width: size, height: size }}
+        width={size}
+      />
+    )
+  }
   return (
     <span
       aria-hidden

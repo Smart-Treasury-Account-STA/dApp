@@ -105,9 +105,16 @@ export function SignIn() {
           </div>
         </div>
 
-        <span className="text-hero-muted inline-flex items-center gap-[7px] text-sm">
-          Built on
-          <Image alt="Stellar" className="h-3.5 w-auto" src={stellarWordmark} />
+        {/* The corrected mockup's values, as is (SignIn.dc.html): the
+            wordmark sits on the text's baseline, then both are nudged so
+            the optical centres line up. */}
+        <span className="text-hero-muted inline-flex items-baseline text-sm">
+          <span className="relative -top-px">Built on</span>
+          <Image
+            alt="Stellar"
+            className="relative top-[2.62px] ml-[4.6px] block h-[15.72px] w-auto"
+            src={stellarWordmark}
+          />
         </span>
       </section>
 

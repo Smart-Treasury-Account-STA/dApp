@@ -87,13 +87,17 @@ describe('formatTokenAmount', () => {
     expect(formatTokenAmount(0n, 7)).toBe('0.00')
   })
 
-  it('keeps every significant decimal, never rounding an amount away', () => {
-    expect(formatTokenAmount(1n, 7)).toBe('0.0000001')
-    expect(formatTokenAmount(12_345_678n, 7)).toBe('1.2345678')
+  it('rounds down to the cent, never up', () => {
+    // The testnet card that showed 0.11111 USDC and 1.1111111 XLM.
+    expect(formatTokenAmount(1_111_100n, 7)).toBe('0.11')
+    expect(formatTokenAmount(11_111_111n, 7)).toBe('1.11')
+    expect(formatTokenAmount(19_999_999n, 7)).toBe('1.99')
+    expect(formatTokenAmount(1n, 7)).toBe('0.00')
   })
 
   it('follows the asset decimals rather than assuming seven', () => {
     expect(formatTokenAmount(1_000_000n, 6)).toBe('1.00')
+    expect(formatTokenAmount(1_239_999n, 6)).toBe('1.23')
     expect(formatTokenAmount(15n, 1)).toBe('1.5')
     expect(formatTokenAmount(10n, 1)).toBe('1.0')
     expect(formatTokenAmount(1_234n, 0)).toBe('1,234')
@@ -101,12 +105,14 @@ describe('formatTokenAmount', () => {
 
   it('handles amounts past the float range exactly', () => {
     expect(formatTokenAmount(123_456_789_012_345_678_901_234_567n, 7)).toBe(
-      '12,345,678,901,234,567,890.1234567'
+      '12,345,678,901,234,567,890.12'
     )
   })
 
-  it('keeps the sign of a negative amount', () => {
+  it('keeps the sign of a negative amount, cutting toward zero', () => {
     expect(formatTokenAmount(-12_000_000_000n, 7)).toBe('-1,200.00')
+    expect(formatTokenAmount(-19_999_999n, 7)).toBe('-1.99')
+    expect(formatTokenAmount(-1n, 7)).toBe('0.00')
   })
 })
 

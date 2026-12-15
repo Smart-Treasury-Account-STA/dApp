@@ -21,6 +21,7 @@ import { AccessHeader } from '@/components/shell/access-header'
 import { PageHeading } from '@/components/shell/page-heading'
 import { RoleBadge } from '@/components/shell/role-badge'
 import { TreasuryStatusBadge } from '@/components/shell/status-badge'
+import { TokenMark } from '@/components/shell/token-mark'
 import { useConnectWallet } from '@/components/shell/wallet-menu'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -89,8 +90,13 @@ function CardBalance({
   const decimalsQuery = useAssetDecimals(token.contractId)
   const view = balanceView(holdingQuery, decimalsQuery)
   return (
-    <div className="flex justify-between text-sm tabular-nums">
-      <span className="text-muted-foreground">{token.symbol}</span>
+    <div className="flex items-center justify-between text-sm tabular-nums">
+      {/* The mockup's card has no logo; added at the user's request
+          (2026-12-15), at the mockup's inline size. */}
+      <span className="text-muted-foreground flex items-center gap-2">
+        <TokenMark size={20} symbol={token.symbol} />
+        {token.symbol}
+      </span>
       {view.kind === 'amount' ? (
         <span className="font-semibold">{view.amount}</span>
       ) : view.kind === 'unreadable' ? (

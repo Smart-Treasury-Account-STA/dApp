@@ -92,8 +92,14 @@ export function WalletMenu() {
             <span className="text-muted-foreground text-xs">
               Connected with {walletDisplayName(wallet.walletName)}
             </span>
-            <span className="text-foreground font-mono text-xs leading-normal break-all">
-              {address}
+            {/* Shortened like the button (the user's call, 2026-12-15; the
+                mockup prints it whole). Copy address and the explorer link
+                still use the full address, and hovering shows it. */}
+            <span
+              className="text-foreground font-mono text-xs leading-normal"
+              title={address}
+            >
+              {shortAddress(address)}
             </span>
           </div>
           <MenuButton

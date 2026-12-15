@@ -63,19 +63,26 @@ export function treasuryStatus(s: {
 }
 
 /**
- * Base units as the new screens print an amount: thousands grouped, and at
- * least two decimals (`1,850.00`, `4,812.50`) when the asset has them.
- * Digits past the second are kept, never rounded away, and the maths stays
- * on strings and bigints so no float touches the amount. `decimals` is the
- * asset's own, as `useAssetDecimals` reads it.
+ * Base units as the new screens print an amount: thousands grouped, and two
+ * decimals (`1,850.00`, `4,812.50`) when the asset has them. Digits past the
+ * cent are cut, never rounded up (`0.1111100` USDC reads `0.11`), so a
+ * balance or a limit is never shown above what it is; a negative amount is
+ * cut toward zero. The maths stays on strings and bigints so no float
+ * touches the amount. `decimals` is the asset's own, as `useAssetDecimals`
+ * reads it.
+ *
+ * For display only: anything signed, prefilled or parsed back uses the exact
+ * `formatAmount`.
  */
 export function formatTokenAmount(units: bigint, decimals: number): string {
   const plain = formatAmount(units, decimals)
   const negative = plain.startsWith('-')
   const [whole, fraction = ''] = (negative ? plain.slice(1) : plain).split('.')
   const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',')
-  const shown = fraction.padEnd(Math.min(2, decimals), '0')
-  return `${negative ? '-' : ''}${grouped}${shown ? `.${shown}` : ''}`
+  const places = Math.min(2, decimals)
+  const shown = fraction.slice(0, places).padEnd(places, '0')
+  const zero = /^[0,]*$/.test(grouped) && /^0*$/.test(shown)
+  return `${negative && !zero ? '-' : ''}${grouped}${shown ? `.${shown}` : ''}`
 }
 
 /**
