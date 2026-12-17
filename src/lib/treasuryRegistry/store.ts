@@ -1,8 +1,8 @@
 import { StrKey } from '@stellar/stellar-sdk'
 import { desc, eq } from 'drizzle-orm'
+import { pgTable, text, timestamp } from 'drizzle-orm/pg-core'
 
 import { getDb, toIsoString } from '@/lib/db'
-import { treasuries } from '@/lib/db/schema'
 import type {
   CreateTreasuryInput,
   TreasuryRecord,
@@ -11,6 +11,33 @@ import type {
 export { toContractSet } from '@/lib/treasuryRegistry/types'
 
 const TX_HASH_PATTERN = /^[0-9a-fA-F]{64}$/
+
+/**
+ * The registered record's columns: `treasuries` without `name`.
+ *
+ * Drizzle's `select()`, `.returning()` and insert list every column of the
+ * table they are given, so using the full table here would make every
+ * registry read and write (and the relayer executor, through
+ * `resolveContracts`) fail with `column "name" does not exist` on a database
+ * that has not run migration 0002 yet. This definition is the same physical
+ * table minus that column; `name` has its own accessors in `details.ts`,
+ * which do need 0002. It is not exported from `schema.ts`, so drizzle-kit
+ * never sees a second `treasuries`.
+ */
+const treasuries = pgTable('treasuries', {
+  smartAccountId: text('smart_account_id').primaryKey(),
+  policyEngineId: text('policy_engine_id').notNull(),
+  intentRegistryId: text('intent_registry_id').notNull(),
+  recoveryManagerId: text('recovery_manager_id').notNull(),
+  transferAdapterId: text('transfer_adapter_id').notNull(),
+  splitAdapterId: text('split_adapter_id').notNull(),
+  ownerAddress: text('owner_address').notNull(),
+  executorAddress: text('executor_address').notNull(),
+  deployTxHash: text('deploy_tx_hash').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+})
 
 type TreasuryRow = typeof treasuries.$inferSelect
 

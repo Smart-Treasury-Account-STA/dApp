@@ -4,7 +4,11 @@ export const RELAYER_SESSION_COOKIE = 'sta_relayer_session'
 export const RELAYER_SESSION_TTL_SECONDS = 60 * 60 * 8
 
 /**
- * The relayer session cookie: `<subject>.<expiresAt>.<mac>`, where the
+ * The wallet session cookie (named for the relayer, which it first served).
+ * It is no longer relayer-only: the treasury details routes (names and
+ * contacts) authorize with the same cookie.
+ *
+ * The cookie: `<subject>.<expiresAt>.<mac>`, where the
  * subject is the Stellar address that proved itself by signing a challenge
  * (`POST /api/relayer/session`).
  *

@@ -10,10 +10,13 @@ import { TreasuryHeader } from '@/components/shell/treasury-header'
 import { TreasurySidebar } from '@/components/shell/treasury-sidebar'
 import { WalletNetworkBanner } from '@/components/wallet-network-banner'
 import { STELLAR_CONFIG } from '@/config'
+import { GuardianResumeBanner } from '@/features/treasury/guardian-resume-banner'
 import { useTreasury } from '@/features/treasury/queries'
 import { TreasuryProvider } from '@/features/treasury/treasury-context'
+import { useTreasuryDetails } from '@/features/treasury/use-treasury-names'
 import { treasuryPageFromPath } from '@/lib/shell'
 import { toContractSet } from '@/lib/treasuryRegistry/types'
+import { useWallet } from '@/providers/wallet-provider'
 
 /**
  * Loads the treasury once for every page under `/treasuries/[id]` and
@@ -30,6 +33,10 @@ export default function TreasuryLayout({ children }: { children: ReactNode }) {
   const page = treasuryPageFromPath(usePathname())
   const treasuryQuery = useTreasury(smartAccountId)
   const record = treasuryQuery.data
+  const { wallet } = useWallet()
+  // Names need a live session; a failed read leaves them null/empty and the
+  // shell shows short addresses.
+  const detailsQuery = useTreasuryDetails(smartAccountId, wallet.address)
 
   const contracts = useMemo(
     () =>
@@ -69,7 +76,13 @@ export default function TreasuryLayout({ children }: { children: ReactNode }) {
     )
   }
 
-  const value = { smartAccountId, contracts, record }
+  const value = {
+    smartAccountId,
+    contracts,
+    record,
+    name: detailsQuery.data?.name ?? null,
+    contacts: detailsQuery.data?.contacts ?? [],
+  }
 
   return (
     <TreasuryProvider value={value}>
@@ -81,6 +94,7 @@ export default function TreasuryLayout({ children }: { children: ReactNode }) {
           <TreasuryHeader page={page} smartAccountId={smartAccountId} />
           <div className="flex w-full max-w-[1200px] flex-col gap-6 px-10 pt-8 pb-12 max-sm:px-4">
             <WalletNetworkBanner />
+            <GuardianResumeBanner />
             {children}
           </div>
         </div>

@@ -20,6 +20,7 @@ import type { LucideIcon } from 'lucide-react'
 
 import { Menu, MenuLink, MenuSeparator } from '@/components/shell/menu'
 import { RoleBadge } from '@/components/shell/role-badge'
+import { ShowNamesButton } from '@/components/shell/show-names-button'
 import { SiteHomeLink } from '@/components/shell/site-home-link'
 import { StaWordmark } from '@/components/shell/sta-logo'
 import {
@@ -28,8 +29,13 @@ import {
   useMyTreasuries,
 } from '@/features/treasury/queries'
 import { useTreasuryContext } from '@/features/treasury/treasury-context'
-import { shortAddress } from '@/lib/display'
-import { TREASURY_PAGE_LABEL, memberRoles, treasuryHref } from '@/lib/shell'
+import { useMyTreasuryNames } from '@/features/treasury/use-treasury-names'
+import {
+  TREASURY_PAGE_LABEL,
+  memberRoles,
+  treasuryHref,
+  treasuryLabel,
+} from '@/lib/shell'
 import type { TreasuryPage } from '@/lib/shell'
 import { cn } from '@/lib/utils'
 import { useWallet } from '@/providers/wallet-provider'
@@ -75,19 +81,21 @@ function NavLink({
  * sections.
  */
 export function TreasurySidebar({ page }: { page: TreasuryPage | null }) {
-  const { contracts, record, smartAccountId } = useTreasuryContext()
+  const { contracts, name, record, smartAccountId } = useTreasuryContext()
   const { wallet } = useWallet()
   const treasuriesQuery = useMyTreasuries(wallet.address)
   const rulesQuery = useContextRules(wallet.address, contracts)
   const guardianQuery = useIsGuardian(wallet.address, contracts)
+  const namesQuery = useMyTreasuryNames(wallet.address)
 
-  // A treasury has no name before slice 2: its short address stands in.
+  // Without a live session a treasury has no name: its short address stands in.
   const roles = memberRoles({
     walletAddress: wallet.address,
     ownerAddress: record.ownerAddress,
     rules: rulesQuery.data,
     isGuardian: guardianQuery.data,
   })
+  const otherName = (id: string) => namesQuery.data?.[id]
   const others = (treasuriesQuery.data ?? []).filter(
     (treasury) => treasury.smartAccountId !== smartAccountId
   )
@@ -109,8 +117,14 @@ export function TreasurySidebar({ page }: { page: TreasuryPage | null }) {
             type="button"
           >
             <span className="flex items-center justify-between gap-2">
-              <span className="text-foreground font-mono text-sm font-semibold">
-                {shortAddress(smartAccountId)}
+              <span
+                className={cn(
+                  'text-foreground min-w-0 truncate text-sm font-semibold',
+                  !name && 'font-mono'
+                )}
+                title={name ?? undefined}
+              >
+                {treasuryLabel(name, smartAccountId)}
               </span>
               <ChevronDown
                 aria-hidden
@@ -141,8 +155,14 @@ export function TreasurySidebar({ page }: { page: TreasuryPage | null }) {
               role="menuitem"
             >
               <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                <span className="font-mono text-sm font-medium">
-                  {shortAddress(smartAccountId)}
+                <span
+                  className={cn(
+                    'truncate text-sm font-medium',
+                    !name && 'font-mono'
+                  )}
+                  title={name ?? undefined}
+                >
+                  {treasuryLabel(name, smartAccountId)}
                 </span>
                 {roles.length > 0 ? (
                   <span className="text-muted-foreground text-xs">
@@ -161,8 +181,17 @@ export function TreasurySidebar({ page }: { page: TreasuryPage | null }) {
                 role="menuitem"
               >
                 <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                  <span className="font-mono text-sm font-medium">
-                    {shortAddress(treasury.smartAccountId)}
+                  <span
+                    className={cn(
+                      'truncate text-sm font-medium',
+                      !otherName(treasury.smartAccountId) && 'font-mono'
+                    )}
+                    title={otherName(treasury.smartAccountId)}
+                  >
+                    {treasuryLabel(
+                      otherName(treasury.smartAccountId),
+                      treasury.smartAccountId
+                    )}
                   </span>
                   {/* Listed because the registry has this wallet as its
                       owner; its other roles are not read here. */}
@@ -175,15 +204,21 @@ export function TreasurySidebar({ page }: { page: TreasuryPage | null }) {
               <LayoutGrid aria-hidden size={16} strokeWidth={1.8} />
               All treasuries
             </MenuLink>
-            {/* Navigates only: creating a treasury (one wallet approval)
-                starts from the My treasuries page, never from here. */}
-            <MenuLink className="text-info" href="/treasuries" onSelect={close}>
+            {/* Navigates only: the wizard at /treasuries/new asks for every
+                wallet approval itself, never this link. */}
+            <MenuLink
+              className="text-info"
+              href="/treasuries/new"
+              onSelect={close}
+            >
               <Plus aria-hidden size={16} strokeWidth={2.2} />
               Create treasury
             </MenuLink>
           </>
         )}
       </Menu>
+
+      <ShowNamesButton className="self-start" />
 
       <nav aria-label="Treasury" className="flex flex-col gap-0.5">
         {NAV.map(({ page: item, icon }) => (

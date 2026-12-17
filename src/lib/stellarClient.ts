@@ -64,7 +64,11 @@ import type { ContractSet } from '@/lib/env'
 import { errorMessage } from '@/lib/errorMessage'
 import { describeSimulationFailure } from '@/lib/format'
 import type { LedgerClock } from '@/lib/ledgerClock'
+import { decodeOperationAllowed, operationLedgerKey } from '@/lib/operationRule'
+import type { PolicyOperation } from '@/lib/operationRule'
 import { classifyProbeFailure, isWholePaymentReason } from '@/lib/policyProbe'
+import { parseRecoveryInstance } from '@/lib/recoveryState'
+import type { RecoveryState } from '@/lib/recoveryState'
 import { collectIntentIds } from '@/lib/scheduledIntents'
 import type { IntentEvent, ScheduledIntentRecord } from '@/lib/scheduledIntents'
 import { validationFailure } from '@/lib/simulationResult'
@@ -340,18 +344,33 @@ export function describeSubmissionRejection(
   return errorResult.result().switch().name
 }
 
+/**
+ * The RPC refused the transaction outright (send status ERROR or
+ * TRY_AGAIN_LATER): it was never accepted, so it can never be included in a
+ * ledger. Callers that must not treat an unknown outcome as a failure use
+ * this to tell a definite "nothing happened" from every other error.
+ */
+export class SubmissionRejectedError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'SubmissionRejectedError'
+  }
+}
+
 export async function submitSignedTransaction(
   signedTx: Transaction
 ): Promise<TransactionReceipt> {
   const server = getServer()
   const sendResponse = await server.sendTransaction(signedTx)
   if (sendResponse.status === 'ERROR') {
-    throw new Error(
+    throw new SubmissionRejectedError(
       `Submission failed: ${describeSubmissionRejection(sendResponse.errorResult)}`
     )
   }
   if (sendResponse.status === 'TRY_AGAIN_LATER') {
-    throw new Error('RPC asked the dApp to retry submission later.')
+    throw new SubmissionRejectedError(
+      'RPC asked the dApp to retry submission later.'
+    )
   }
   if (sendResponse.status === 'DUPLICATE') {
     throw new Error('RPC reported a duplicate transaction submission.')
@@ -768,6 +787,44 @@ export async function loadAssetRule(
     assetRuleLedgerKey(policyEngineId, assetId)
   )
   return decodeAssetRule(response.entries[0]?.val)
+}
+
+/**
+ * Whether `operation` is allowed in `policyEngineId`, read from the ledger
+ * (see `lib/operationRule.ts`). `false` when the flag was never written. RPC
+ * errors propagate; they are never read as "not allowed".
+ */
+export async function loadOperationAllowed(
+  policyEngineId: string,
+  operation: PolicyOperation
+): Promise<boolean> {
+  const response = await getServer().getLedgerEntries(
+    operationLedgerKey(policyEngineId, operation)
+  )
+  return decodeOperationAllowed(response.entries[0]?.val)
+}
+
+/**
+ * A recovery manager's guardian threshold and count, from its instance
+ * storage (no simulation). `null` when there is no instance entry (never
+ * initialised, or archived). RPC errors propagate.
+ */
+export async function loadRecoveryState(
+  recoveryManagerId: string
+): Promise<RecoveryState | null> {
+  const key = xdr.LedgerKey.contractData(
+    new xdr.LedgerKeyContractData({
+      contract: new Address(recoveryManagerId).toScAddress(),
+      key: xdr.ScVal.scvLedgerKeyContractInstance(),
+      durability: xdr.ContractDataDurability.persistent(),
+    })
+  )
+  const response = await getServer().getLedgerEntries(key)
+  const entry = response.entries[0]
+  if (!entry) return null
+  return parseRecoveryInstance(
+    entry.val.contractData().val().instance().storage() ?? []
+  )
 }
 
 /** The contracts a `smart_account` is actually wired to, read from its own

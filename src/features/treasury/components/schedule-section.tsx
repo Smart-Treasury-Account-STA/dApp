@@ -41,6 +41,7 @@ import {
   ensureRelayerSession,
   queueRelayerJob,
 } from '@/features/treasury/relayer-client'
+import { invalidateSessionQueries } from '@/features/treasury/use-treasury-names'
 import { assetUnitProblem, describeAmount } from '@/lib/amount'
 import { LEDGER_CLOSE_SECONDS } from '@/lib/constants'
 import type { ContractSet } from '@/lib/env'
@@ -270,6 +271,7 @@ export function ScheduleSection({
     await ensureRelayerSession(wallet.address, (message) =>
       signMessage(message, wallet.address as string)
     )
+    void invalidateSessionQueries(queryClient)
   }
 
   const queueRelayerJobMutation = useMutation({

@@ -2,8 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
   DeployedCodeMismatchError,
+  deleteGuardianContact,
+  fetchMyTreasuryNames,
   fetchTreasury,
+  fetchTreasuryDetails,
   registerTreasury,
+  saveTreasuryDetails,
 } from '@/features/treasury/treasuryRegistryClient'
 import type { CreateTreasuryInput } from '@/lib/treasuryRegistry/types'
 
@@ -77,5 +81,86 @@ describe('registerTreasury', () => {
 
     await expect(failure).rejects.not.toBeInstanceOf(DeployedCodeMismatchError)
     await expect(failure).rejects.toThrow(/owner differs/)
+  })
+})
+
+describe('treasury details client', () => {
+  const ID = INPUT.smartAccountId
+  const GUARDIAN = 'GDQP2KPQGKIHYJGXNUIYOMHARUARCA7DJT5FO2FFOOKY3B2WSQHG4W37'
+
+  it('fetchTreasuryDetails sends the session cookie and returns the body', async () => {
+    respond(200, { name: 'Ops', contacts: [] })
+
+    expect(await fetchTreasuryDetails(ID)).toEqual({
+      name: 'Ops',
+      contacts: [],
+    })
+    const [url, init] = fetchMock.mock.calls[0]
+    expect(String(url)).toContain(`/api/treasuries/${ID}/details`)
+    expect(init).toMatchObject({ credentials: 'same-origin' })
+  })
+
+  it("fetchTreasuryDetails throws the server's error", async () => {
+    respond(403, { error: 'You are not allowed to use this treasury.' })
+    await expect(fetchTreasuryDetails(ID)).rejects.toThrow(/not allowed/)
+  })
+
+  it('saveTreasuryDetails PUTs the body as JSON', async () => {
+    respond(200, { ok: true })
+    const body = {
+      name: 'Ops',
+      guardians: [{ address: GUARDIAN, name: 'Ana' }],
+    }
+
+    await saveTreasuryDetails(ID, body)
+
+    const [url, init] = fetchMock.mock.calls[0]
+    expect(String(url)).toContain(`/api/treasuries/${ID}/details`)
+    expect(init).toMatchObject({
+      method: 'PUT',
+      credentials: 'same-origin',
+      body: JSON.stringify(body),
+    })
+  })
+
+  it("saveTreasuryDetails throws the server's error", async () => {
+    respond(400, { error: 'Name must be 1 to 64 characters.' })
+    await expect(saveTreasuryDetails(ID, { name: '' })).rejects.toThrow(
+      'Name must be 1 to 64 characters.'
+    )
+  })
+
+  it('deleteGuardianContact DELETEs with address and role, returning deleted', async () => {
+    respond(200, { deleted: true })
+
+    expect(await deleteGuardianContact(ID, GUARDIAN)).toBe(true)
+
+    const [url, init] = fetchMock.mock.calls[0]
+    expect(String(url)).toContain(
+      `/api/treasuries/${ID}/contacts?address=${GUARDIAN}&role=guardian`
+    )
+    expect(init).toMatchObject({
+      method: 'DELETE',
+      credentials: 'same-origin',
+    })
+  })
+
+  it("deleteGuardianContact throws the server's error", async () => {
+    respond(401, { error: 'Sign in with your wallet first.' })
+    await expect(deleteGuardianContact(ID, GUARDIAN)).rejects.toThrow(/Sign in/)
+  })
+
+  it('fetchMyTreasuryNames returns the names map', async () => {
+    respond(200, { names: { [ID]: 'Ops' } })
+
+    expect(await fetchMyTreasuryNames()).toEqual({ [ID]: 'Ops' })
+    const [url, init] = fetchMock.mock.calls[0]
+    expect(String(url)).toContain('/api/treasuries/names')
+    expect(init).toMatchObject({ credentials: 'same-origin' })
+  })
+
+  it("fetchMyTreasuryNames throws the server's error", async () => {
+    respond(401, { error: 'Sign in with your wallet first.' })
+    await expect(fetchMyTreasuryNames()).rejects.toThrow(/Sign in/)
   })
 })

@@ -48,7 +48,12 @@ const REJECTIONS: Record<
  */
 export async function GET(request: Request) {
   const subject = readRelayerSessionSubject(request)
-  return NextResponse.json({ active: subject !== null, subject })
+  // Whether signing in can work at all here: the token keys the cookie's MAC
+  // and the host is what the sign-in message names. Lets the UI explain a
+  // deployment where sessions are impossible instead of failing the signature.
+  const available =
+    Boolean(process.env.RELAYER_ADMIN_TOKEN) && readSignInHost() !== null
+  return NextResponse.json({ active: subject !== null, subject, available })
 }
 
 /**

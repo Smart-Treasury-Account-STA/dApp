@@ -1,7 +1,12 @@
 import { TransactionBuilder } from '@stellar/stellar-sdk'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { deployAccount } from '@/lib/deployAccount'
+import {
+  DeployOutcomeUnknownError,
+  deployAccount,
+  readDeployResult,
+} from '@/lib/deployAccount'
+import { SubmissionRejectedError } from '@/lib/stellarClient'
 
 const WALLET_ADDRESS = 'GWALLET0000000000000000000000000000000000000000000000'
 const RELAYER_EXECUTOR_ADDRESS =
@@ -33,7 +38,11 @@ const serverMethods = vi.hoisted(() => ({
 vi.mock('@stellar/stellar-sdk', () => ({
   BASE_FEE: '100',
   Transaction: vi.fn().mockImplementation(function (xdrString: string) {
-    return { __tx: true, xdrString }
+    return {
+      __tx: true,
+      xdrString,
+      hash: () => Buffer.from('signed-hash-bytes'),
+    }
   }),
   TransactionBuilder: vi.fn().mockImplementation(function () {
     const builder: Record<string, unknown> = {}
@@ -83,6 +92,7 @@ const selectAllInvocationsForAddressMock =
 const buildClassicAuthEntryMock = sdkMocks.buildClassicAuthEntry
 
 const stellarClientMocks = vi.hoisted(() => ({
+  SubmissionRejectedError: class SubmissionRejectedError extends Error {},
   getServer: vi.fn(() => serverMethods),
   invokeContractOperation: vi.fn(
     (
@@ -112,6 +122,8 @@ const {
   submitSignedTransaction: submitSignedTransactionMock,
   invokeContractOperation: invokeContractOperationMock,
 } = stellarClientMocks
+
+const SIGNED_HASH = Buffer.from('signed-hash-bytes').toString('hex')
 
 const wallet = {
   address: WALLET_ADDRESS,
@@ -173,15 +185,17 @@ function deployedAccountNative(
 describe('deployAccount — configuration guard', () => {
   it('throws before touching the network when NEXT_PUBLIC_ACCOUNT_FACTORY_ID is not configured', async () => {
     stellarConfig.accountFactoryId = null
-    await expect(deployAccount(wallet)).rejects.toThrow(/ACCOUNT_FACTORY_ID/)
+    await expect(
+      deployAccount(wallet, { guardianThreshold: 1 })
+    ).rejects.toThrow(/ACCOUNT_FACTORY_ID/)
     expect(serverMethods.getLatestLedger).not.toHaveBeenCalled()
   })
 
   it('throws before touching the network when NEXT_PUBLIC_RELAYER_EXECUTOR_ADDRESS is not configured', async () => {
     stellarConfig.relayerExecutorAddress = null
-    await expect(deployAccount(wallet)).rejects.toThrow(
-      /RELAYER_EXECUTOR_ADDRESS/
-    )
+    await expect(
+      deployAccount(wallet, { guardianThreshold: 1 })
+    ).rejects.toThrow(/RELAYER_EXECUTOR_ADDRESS/)
     expect(serverMethods.getLatestLedger).not.toHaveBeenCalled()
   })
 })
@@ -190,7 +204,7 @@ describe('deployAccount — factory pre-check (F4)', () => {
   it('checks the configured factory against the pins, as the connected wallet', async () => {
     selectAllInvocationsForAddressMock.mockReturnValue([])
 
-    await deployAccount(wallet)
+    await deployAccount(wallet, { guardianThreshold: 1 })
 
     expect(assertFactoryUnchanged).toHaveBeenCalledWith(
       ACCOUNT_FACTORY_ID,
@@ -203,7 +217,9 @@ describe('deployAccount — factory pre-check (F4)', () => {
       new Error('Factory code changed since publication — deployment stopped.')
     )
 
-    await expect(deployAccount(wallet)).rejects.toThrow(
+    await expect(
+      deployAccount(wallet, { guardianThreshold: 1 })
+    ).rejects.toThrow(
       'Factory code changed since publication — deployment stopped.'
     )
     expect(serverMethods.simulateTransaction).not.toHaveBeenCalled()
@@ -228,7 +244,7 @@ describe('deployAccount — inclusion fee', () => {
   })
 
   it('bids above the market rate on the transaction it submits', async () => {
-    await deployAccount(wallet)
+    await deployAccount(wallet, { guardianThreshold: 1 })
 
     expect(vi.mocked(TransactionBuilder)).toHaveBeenCalledTimes(2)
     expect(feeOf(1)).toBe('2000')
@@ -236,7 +252,7 @@ describe('deployAccount — inclusion fee', () => {
   })
 
   it('leaves the simulation-only build at the protocol minimum', async () => {
-    await deployAccount(wallet)
+    await deployAccount(wallet, { guardianThreshold: 1 })
 
     expect(feeOf(0)).toBe('100')
   })
@@ -244,7 +260,7 @@ describe('deployAccount — inclusion fee', () => {
   it('still submits at a viable bid when the RPC cannot report fee stats', async () => {
     serverMethods.getFeeStats.mockRejectedValue(new Error('method not found'))
 
-    await deployAccount(wallet)
+    await deployAccount(wallet, { guardianThreshold: 1 })
 
     expect(feeOf(1)).toBe('2000')
   })
@@ -262,7 +278,7 @@ describe('deployAccount — multi-entry discovery and signing', () => {
     ]
     selectAllInvocationsForAddressMock.mockReturnValue(invocations)
 
-    await deployAccount(wallet)
+    await deployAccount(wallet, { guardianThreshold: 1 })
 
     expect(buildClassicAuthEntryMock).toHaveBeenCalledTimes(6)
     for (const inv of invocations) {
@@ -297,7 +313,7 @@ describe('deployAccount — multi-entry discovery and signing', () => {
     })
     selectAllInvocationsForAddressMock.mockReturnValue([])
 
-    await deployAccount(wallet)
+    await deployAccount(wallet, { guardianThreshold: 1 })
 
     expect(buildClassicAuthEntryMock).not.toHaveBeenCalled()
     const finalOpCall = invokeContractOperationMock.mock.calls.at(-1)
@@ -311,9 +327,9 @@ describe('deployAccount — multi-entry discovery and signing', () => {
     })
     selectAllInvocationsForAddressMock.mockReturnValue([])
 
-    await expect(deployAccount(wallet)).rejects.toThrow(
-      /no authorization requirement/i
-    )
+    await expect(
+      deployAccount(wallet, { guardianThreshold: 1 })
+    ).rejects.toThrow(/no authorization requirement/i)
     expect(buildClassicAuthEntryMock).not.toHaveBeenCalled()
     expect(submitSignedTransactionMock).not.toHaveBeenCalled()
   })
@@ -323,7 +339,9 @@ describe('deployAccount — multi-entry discovery and signing', () => {
       error: 'simulation blew up',
     })
 
-    await expect(deployAccount(wallet)).rejects.toThrow('simulation blew up')
+    await expect(
+      deployAccount(wallet, { guardianThreshold: 1 })
+    ).rejects.toThrow('simulation blew up')
     expect(selectAllInvocationsForAddressMock).not.toHaveBeenCalled()
   })
 })
@@ -341,14 +359,22 @@ describe('deployAccount — submission and DeployedAccount decoding', () => {
       status: 'FAILED',
     })
 
-    await expect(deployAccount(wallet)).rejects.toThrow(/did not succeed/i)
+    await expect(
+      deployAccount(wallet, { guardianThreshold: 1 })
+    ).rejects.toThrow(/did not succeed/i)
     expect(serverMethods.getTransaction).not.toHaveBeenCalled()
   })
 
   it('throws when the successful transaction carries no return value', async () => {
     serverMethods.getTransaction.mockResolvedValue({ status: 'SUCCESS' })
 
-    await expect(deployAccount(wallet)).rejects.toThrow(
+    const failure = await deployAccount(wallet, {
+      guardianThreshold: 1,
+    }).catch((error: unknown) => error)
+
+    expect(failure).toBeInstanceOf(DeployOutcomeUnknownError)
+    expect((failure as DeployOutcomeUnknownError).txHash).toBe(SIGNED_HASH)
+    expect(((failure as Error).cause as Error).message).toMatch(
       /return value could not be read back/i
     )
   })
@@ -363,11 +389,19 @@ describe('deployAccount — submission and DeployedAccount decoding', () => {
       },
     })
 
-    await expect(deployAccount(wallet)).rejects.toThrow(/could not be decoded/i)
+    const failure = await deployAccount(wallet, {
+      guardianThreshold: 1,
+    }).catch((error: unknown) => error)
+
+    expect(failure).toBeInstanceOf(DeployOutcomeUnknownError)
+    expect((failure as DeployOutcomeUnknownError).txHash).toBe(SIGNED_HASH)
+    expect(((failure as Error).cause as Error).message).toMatch(
+      /could not be decoded/i
+    )
   })
 
   it('decodes a complete DeployedAccount and maps snake_case fields to the camelCase result shape', async () => {
-    const result = await deployAccount(wallet)
+    const result = await deployAccount(wallet, { guardianThreshold: 1 })
 
     expect(result.receipt).toEqual({
       hash: 'deploy-tx-hash',
@@ -395,7 +429,267 @@ describe('deployAccount — submission and DeployedAccount decoding', () => {
     // submitted final build would leave the final tx's sequence number one
     // higher than the network expects, failing every submission with
     // tx_bad_seq. Two independent getAccount() calls is what avoids that.
-    await deployAccount(wallet)
+    await deployAccount(wallet, { guardianThreshold: 1 })
     expect(serverMethods.getAccount).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('deployAccount — guardian threshold', () => {
+  beforeEach(() => {
+    selectAllInvocationsForAddressMock.mockReturnValue([])
+  })
+
+  it('passes the given guardian threshold', async () => {
+    await deployAccount(wallet, { guardianThreshold: 2 })
+
+    const args = invokeContractOperationMock.mock.calls.at(-1)?.[2] as unknown[]
+    expect(args[4]).toEqual({ __u32: 2 })
+  })
+
+  it.each([0, 21])(
+    'rejects a threshold of %i before the factory check',
+    async (threshold) => {
+      await expect(
+        deployAccount(wallet, { guardianThreshold: threshold })
+      ).rejects.toThrow(/threshold/i)
+      expect(assertFactoryUnchanged).not.toHaveBeenCalled()
+    }
+  )
+})
+
+describe('deployAccount — hash before submit and unknown outcome', () => {
+  beforeEach(() => {
+    selectAllInvocationsForAddressMock.mockReturnValue([])
+  })
+
+  it('calls onSubmitting with the signed hash before sendTransaction', async () => {
+    const order: string[] = []
+    submitSignedTransactionMock.mockImplementation(async () => {
+      order.push('submit')
+      return { hash: 'deploy-tx-hash', status: 'SUCCESS' }
+    })
+    const onSubmitting = vi.fn(() => {
+      order.push('onSubmitting')
+    })
+
+    await deployAccount(wallet, { guardianThreshold: 1, onSubmitting })
+
+    expect(order).toEqual(['onSubmitting', 'submit'])
+    expect(onSubmitting).toHaveBeenCalledWith({
+      txHash: SIGNED_HASH,
+      submittedAt: expect.any(Number),
+    })
+  })
+
+  it('PENDING receipt throws DeployOutcomeUnknownError with the hash', async () => {
+    submitSignedTransactionMock.mockResolvedValue({
+      hash: 'deploy-tx-hash',
+      status: 'PENDING',
+    })
+
+    const failure = await deployAccount(wallet, {
+      guardianThreshold: 1,
+    }).catch((error: unknown) => error)
+
+    expect(failure).toBeInstanceOf(DeployOutcomeUnknownError)
+    expect((failure as DeployOutcomeUnknownError).txHash).toBe(SIGNED_HASH)
+    expect((failure as Error).message).not.toMatch(/No treasury was deployed/)
+    expect((failure as Error).message).toContain(SIGNED_HASH)
+  })
+
+  it('a rejected submission (ERROR) rethrows SubmissionRejectedError', async () => {
+    const rejected = new SubmissionRejectedError('Submission failed: txBadSeq')
+    submitSignedTransactionMock.mockRejectedValue(rejected)
+
+    await expect(deployAccount(wallet, { guardianThreshold: 1 })).rejects.toBe(
+      rejected
+    )
+  })
+
+  it('a network error during submission throws DeployOutcomeUnknownError with the hash', async () => {
+    submitSignedTransactionMock.mockRejectedValue(new Error('fetch failed'))
+
+    const failure = await deployAccount(wallet, {
+      guardianThreshold: 1,
+    }).catch((error: unknown) => error)
+
+    expect(failure).toBeInstanceOf(DeployOutcomeUnknownError)
+    expect((failure as DeployOutcomeUnknownError).txHash).toBe(SIGNED_HASH)
+  })
+})
+
+describe('deployAccount — rest of the post-hash throw matrix', () => {
+  beforeEach(() => {
+    selectAllInvocationsForAddressMock.mockReturnValue([])
+  })
+
+  it('getTransaction rejecting after a SUCCESS receipt throws DeployOutcomeUnknownError with the hash', async () => {
+    serverMethods.getTransaction.mockRejectedValue(new Error('rpc down'))
+
+    const failure = await deployAccount(wallet, {
+      guardianThreshold: 1,
+    }).catch((error: unknown) => error)
+
+    expect(failure).toBeInstanceOf(DeployOutcomeUnknownError)
+    expect((failure as DeployOutcomeUnknownError).txHash).toBe(SIGNED_HASH)
+  })
+
+  it('an onSubmitting that throws propagates and nothing is submitted', async () => {
+    const onSubmitting = vi.fn(() => {
+      throw new Error('could not persist draft')
+    })
+
+    await expect(
+      deployAccount(wallet, { guardianThreshold: 1, onSubmitting })
+    ).rejects.toThrow('could not persist draft')
+    expect(submitSignedTransactionMock).not.toHaveBeenCalled()
+  })
+
+  it('a FAILED receipt is a plain Error, not an unknown outcome', async () => {
+    submitSignedTransactionMock.mockResolvedValue({
+      hash: 'h',
+      status: 'FAILED',
+    })
+
+    const failure = await deployAccount(wallet, {
+      guardianThreshold: 1,
+    }).catch((error: unknown) => error)
+
+    expect(failure).toBeInstanceOf(Error)
+    expect(failure).not.toBeInstanceOf(DeployOutcomeUnknownError)
+    expect((failure as Error).message).toMatch(/did not succeed/i)
+  })
+
+  it('DUPLICATE from submission throws DeployOutcomeUnknownError with the hash', async () => {
+    submitSignedTransactionMock.mockRejectedValue(
+      new Error('RPC reported a duplicate transaction submission.')
+    )
+
+    const failure = await deployAccount(wallet, {
+      guardianThreshold: 1,
+    }).catch((error: unknown) => error)
+
+    expect(failure).toBeInstanceOf(DeployOutcomeUnknownError)
+    expect((failure as DeployOutcomeUnknownError).txHash).toBe(SIGNED_HASH)
+  })
+})
+
+describe('readDeployResult', () => {
+  const submittedAt = 1_000_000
+
+  it('returns success with the decoded ids', async () => {
+    const result = await readDeployResult('h', submittedAt, submittedAt + 5_000)
+
+    expect(result).toEqual({
+      kind: 'success',
+      deployed: expect.objectContaining({
+        smartAccountId:
+          'CSMARTACCOUNT00000000000000000000000000000000000000000',
+        splitAdapterId:
+          'CSPLITADAPTER0000000000000000000000000000000000000000000',
+      }),
+    })
+    expect(serverMethods.getTransaction).toHaveBeenCalledWith('h')
+  })
+
+  it('returns failed for a FAILED transaction', async () => {
+    serverMethods.getTransaction.mockResolvedValue({ status: 'FAILED' })
+
+    await expect(
+      readDeployResult('h', submittedAt, submittedAt + 5_000)
+    ).resolves.toEqual({ kind: 'failed' })
+  })
+
+  it('returns unknown for NOT_FOUND at +60 s', async () => {
+    serverMethods.getTransaction.mockResolvedValue({ status: 'NOT_FOUND' })
+
+    await expect(
+      readDeployResult('h', submittedAt, submittedAt + 60_000)
+    ).resolves.toEqual({ kind: 'unknown' })
+  })
+
+  const caughtUp = (submittedAt + 200_000) / 1000
+
+  it('returns expired for NOT_FOUND at +181 s when history covers the submission', async () => {
+    serverMethods.getTransaction.mockResolvedValue({
+      status: 'NOT_FOUND',
+      latestLedgerCloseTime: caughtUp,
+      oldestLedgerCloseTime: (submittedAt - 60_000) / 1000,
+    })
+
+    await expect(
+      readDeployResult('h', submittedAt, submittedAt + 181_000)
+    ).resolves.toEqual({ kind: 'expired' })
+  })
+
+  it('returns unverifiable when history starts after submission', async () => {
+    serverMethods.getTransaction.mockResolvedValue({
+      status: 'NOT_FOUND',
+      latestLedgerCloseTime: caughtUp,
+      oldestLedgerCloseTime: (submittedAt + 1_000) / 1000,
+    })
+
+    await expect(
+      readDeployResult('h', submittedAt, submittedAt + 181_000)
+    ).resolves.toEqual({ kind: 'unverifiable' })
+  })
+
+  it('returns unverifiable when the history start is within the margin', async () => {
+    serverMethods.getTransaction.mockResolvedValue({
+      status: 'NOT_FOUND',
+      latestLedgerCloseTime: caughtUp,
+      oldestLedgerCloseTime: (submittedAt - 59_000) / 1000,
+    })
+
+    await expect(
+      readDeployResult('h', submittedAt, submittedAt + 181_000)
+    ).resolves.toEqual({ kind: 'unverifiable' })
+  })
+
+  it.each([0, null, '', undefined])(
+    'returns unverifiable when the history start is %j',
+    async (oldest) => {
+      serverMethods.getTransaction.mockResolvedValue({
+        status: 'NOT_FOUND',
+        latestLedgerCloseTime: caughtUp,
+        oldestLedgerCloseTime: oldest,
+      })
+
+      await expect(
+        readDeployResult('h', submittedAt, submittedAt + 181_000)
+      ).resolves.toEqual({ kind: 'unverifiable' })
+    }
+  )
+
+  it('keeps waiting when the node has not caught up past the window', async () => {
+    serverMethods.getTransaction.mockResolvedValue({
+      status: 'NOT_FOUND',
+      latestLedgerCloseTime: (submittedAt + 100_000) / 1000,
+      oldestLedgerCloseTime: (submittedAt - 3_600_000) / 1000,
+    })
+
+    await expect(
+      readDeployResult('h', submittedAt, submittedAt + 181_000)
+    ).resolves.toEqual({ kind: 'unknown' })
+  })
+
+  it('keeps waiting when the latest ledger time is missing', async () => {
+    serverMethods.getTransaction.mockResolvedValue({
+      status: 'NOT_FOUND',
+      latestLedgerCloseTime: undefined,
+      oldestLedgerCloseTime: (submittedAt - 3_600_000) / 1000,
+    })
+
+    await expect(
+      readDeployResult('h', submittedAt, submittedAt + 181_000)
+    ).resolves.toEqual({ kind: 'unknown' })
+  })
+
+  it('throws when a SUCCESS has no readable return value', async () => {
+    serverMethods.getTransaction.mockResolvedValue({ status: 'SUCCESS' })
+
+    await expect(
+      readDeployResult('h', submittedAt, submittedAt + 5_000)
+    ).rejects.toThrow(/return value could not be read back/i)
   })
 })

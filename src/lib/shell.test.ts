@@ -1,12 +1,15 @@
 import { describe, expect, it } from 'vitest'
 
+import { shortAddress } from '@/lib/display'
 import type { ContextRule } from '@/types'
 
 import {
   memberRoles,
   offeredWalletsText,
+  sessionActiveFor,
   themeToggle,
   treasuryHref,
+  treasuryLabel,
   treasuryPageFromPath,
   walletDisplayName,
 } from './shell'
@@ -172,5 +175,32 @@ describe('offeredWalletsText', () => {
     expect(offeredWalletsText()).toBe(
       'Freighter, xBull, Albedo, LOBSTR, Rabet, Hana and Klever'
     )
+  })
+})
+
+describe('treasuryLabel', () => {
+  it('is the name when there is one', () => {
+    expect(treasuryLabel('Acme', TREASURY)).toBe('Acme')
+  })
+
+  it('is the short address without a name', () => {
+    expect(treasuryLabel(null, TREASURY)).toBe(shortAddress(TREASURY))
+    expect(treasuryLabel(undefined, TREASURY)).toBe(shortAddress(TREASURY))
+    expect(treasuryLabel('', TREASURY)).toBe(shortAddress(TREASURY))
+  })
+})
+
+describe('sessionActiveFor', () => {
+  const live = { active: true, subject: WALLET, available: true }
+
+  it('is live only for the address the session belongs to', () => {
+    expect(sessionActiveFor(live, WALLET)).toBe(true)
+    expect(sessionActiveFor(live, OTHER)).toBe(false)
+  })
+
+  it('is not live without a session, a read or an address', () => {
+    expect(sessionActiveFor({ ...live, active: false }, WALLET)).toBe(false)
+    expect(sessionActiveFor(undefined, WALLET)).toBe(false)
+    expect(sessionActiveFor(live, null)).toBe(false)
   })
 })

@@ -10,6 +10,11 @@ import { Button } from '@/components/ui/button'
 import { FreezeDialog } from '@/features/security/emergency-dialog'
 import { LimitDialog } from '@/features/security/limit-dialog'
 import {
+  canStageEnable,
+  enablePaymentsLabels,
+  paymentsState,
+} from '@/features/security/payments-state'
+import {
   emergencyState,
   limitAccess,
   limitRowState,
@@ -20,6 +25,7 @@ import { WriteConfirmDialog } from '@/features/treasury/components/write-confirm
 import {
   useAssetDecimals,
   useAssetRule,
+  useOperationAllowed,
   useTreasuryAuthority,
   useTreasurySnapshot,
 } from '@/features/treasury/queries'
@@ -32,6 +38,7 @@ import type { Token } from '@/lib/tokens'
 import {
   freezeOperation,
   pauseOperation,
+  setOperationAllowedOperation,
   unpauseOperation,
 } from '@/lib/treasuryWrites'
 import type { WriteOperation } from '@/lib/treasuryWrites'
@@ -168,6 +175,9 @@ export function SecurityPage() {
     owner: { status: authorityQuery.status, data: owner },
   })
   const busy = writes.staging || writes.submitting
+  const transferQuery = useOperationAllowed(contracts.policyEngine, 'transfer')
+  const splitQuery = useOperationAllowed(contracts.policyEngine, 'split')
+  const payments = paymentsState(transferQuery, splitQuery)
   const tokens = supportedTokens()
 
   function runAction(action: EmergencyAction) {
@@ -198,6 +208,27 @@ export function SecurityPage() {
               confirmedTitle: 'Treasury resumed',
               submittedTitle: 'Resume submitted',
             },
+    })
+  }
+
+  function enablePayments() {
+    if (payments.kind !== 'disabled') return
+    if (access === 'connect') {
+      void connectWallet()
+      return
+    }
+    const next = enablePaymentsLabels(payments.missing)
+    if (access !== 'creator' || !next) return
+    writes.stage({
+      operation: setOperationAllowedOperation({
+        operation: next.operation,
+        allowed: true,
+        contracts,
+      }),
+      // set_operation_allowed is checked against the policy engine's admin,
+      // fixed at deployment to the treasury's creator.
+      ownerAddress: record.ownerAddress,
+      labels: next.labels,
     })
   }
 
@@ -272,6 +303,49 @@ export function SecurityPage() {
 
       <section aria-label="Payment limits" className={cn(card, 'gap-4')}>
         <h2 className="m-0 text-base font-semibold">Payment limits</h2>
+        {payments.kind === 'disabled' ? (
+          <div className="border-warning/40 flex flex-wrap items-center justify-between gap-x-4 gap-y-3 rounded-xl border px-4 py-3.5">
+            <div className="flex flex-[1_1_280px] flex-col gap-1">
+              <span className="text-sm font-semibold">
+                Payments are not enabled. No payment can leave this treasury
+                until they are.
+              </span>
+              {access === 'read-only' ? (
+                <span className="text-muted-foreground text-[13px]">
+                  Only the treasury creator can enable payments.
+                </span>
+              ) : null}
+            </div>
+            {access !== 'read-only' ? (
+              <Button
+                disabled={
+                  !canStageEnable({
+                    staging: writes.staging,
+                    submitting: writes.submitting,
+                    fetching: transferQuery.isFetching || splitQuery.isFetching,
+                  })
+                }
+                onClick={enablePayments}
+              >
+                {access === 'connect'
+                  ? 'Connect wallet'
+                  : `Enable payments (${walletApprovalsLabel(
+                      payments.missing.map((operation) =>
+                        setOperationAllowedOperation({
+                          operation,
+                          allowed: true,
+                          contracts,
+                        })
+                      )
+                    )})`}
+              </Button>
+            ) : null}
+          </div>
+        ) : payments.kind === 'unreadable' ? (
+          <span className="text-warning text-sm font-medium">
+            Could not read whether payments are enabled.
+          </span>
+        ) : null}
         <div className="border-muted flex flex-col rounded-xl border">
           {tokens.map((token, index) => (
             <LimitRowView

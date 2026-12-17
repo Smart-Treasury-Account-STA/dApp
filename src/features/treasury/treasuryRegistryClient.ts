@@ -1,6 +1,7 @@
 import { apiUrl } from '@/lib/basePath'
 import type {
   CreateTreasuryInput,
+  TreasuryContact,
   TreasuryRecord,
 } from '@/lib/treasuryRegistry/types'
 
@@ -78,4 +79,71 @@ export async function registerTreasury(input: CreateTreasuryInput) {
   }
   const payload = (await response.json()) as { treasury: TreasuryRecord }
   return payload.treasury
+}
+
+/**
+ * The calls below carry the wallet session cookie: names are not public, so
+ * the server answers only the owner (and, for the name, the treasury's
+ * signers).
+ */
+
+export async function fetchTreasuryDetails(smartAccountId: string) {
+  const response = await fetch(
+    apiUrl(`/api/treasuries/${encodeURIComponent(smartAccountId)}/details`),
+    { cache: 'no-store', credentials: 'same-origin' }
+  )
+  if (!response.ok) {
+    throw new Error(await errorText(response, 'Could not load the details.'))
+  }
+  return (await response.json()) as {
+    name: string | null
+    contacts: TreasuryContact[]
+  }
+}
+
+export async function saveTreasuryDetails(
+  smartAccountId: string,
+  body: { name?: string; guardians?: { address: string; name: string }[] }
+) {
+  const response = await fetch(
+    apiUrl(`/api/treasuries/${encodeURIComponent(smartAccountId)}/details`),
+    {
+      method: 'PUT',
+      credentials: 'same-origin',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    }
+  )
+  if (!response.ok) {
+    throw new Error(await errorText(response, 'Could not save the details.'))
+  }
+}
+
+/** Resolves to whether a name was actually removed. */
+export async function deleteGuardianContact(
+  smartAccountId: string,
+  address: string
+) {
+  const response = await fetch(
+    apiUrl(
+      `/api/treasuries/${encodeURIComponent(smartAccountId)}/contacts?address=${encodeURIComponent(address)}&role=guardian`
+    ),
+    { method: 'DELETE', credentials: 'same-origin' }
+  )
+  if (!response.ok) {
+    throw new Error(await errorText(response, 'Could not remove the name.'))
+  }
+  return ((await response.json()) as { deleted: boolean }).deleted
+}
+
+/** Names of the signed-in wallet's treasuries, by smart account id. */
+export async function fetchMyTreasuryNames() {
+  const response = await fetch(apiUrl('/api/treasuries/names'), {
+    cache: 'no-store',
+    credentials: 'same-origin',
+  })
+  if (!response.ok) {
+    throw new Error(await errorText(response, 'Could not load the names.'))
+  }
+  return ((await response.json()) as { names: Record<string, string> }).names
 }

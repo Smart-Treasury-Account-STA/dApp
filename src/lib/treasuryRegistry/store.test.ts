@@ -11,6 +11,7 @@ import {
 import type { Database } from '@/lib/db'
 import { treasuries } from '@/lib/db/schema'
 import { createTestDatabase } from '@/lib/db/testing'
+import { setTreasuryName } from '@/lib/treasuryRegistry/details'
 import {
   TreasuryConflictError,
   createTreasury,
@@ -218,5 +219,20 @@ describe('toContractSet', () => {
       splitAdapter: record.splitAdapterId,
       defaultAsset: CONTRACTS.STA,
     })
+  })
+})
+
+describe('records and names', () => {
+  it('records returned by the store have no name key', async () => {
+    await createTreasury(input())
+    await setTreasuryName(CONTRACTS.SMART, 'Acme Payroll')
+
+    const fetched = await getTreasury(CONTRACTS.SMART)
+    const listed = await listTreasuriesByOwner(ACCOUNTS.OWNER)
+    const again = await createTreasury(input())
+
+    expect('name' in fetched!).toBe(false)
+    expect('name' in listed[0]).toBe(false)
+    expect('name' in again).toBe(false)
   })
 })

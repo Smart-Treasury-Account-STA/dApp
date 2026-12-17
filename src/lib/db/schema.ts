@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm'
 import {
   check,
+  foreignKey,
   index,
   integer,
   pgTable,
@@ -39,6 +40,9 @@ export const treasuries = pgTable(
     ownerAddress: text('owner_address').notNull(),
     executorAddress: text('executor_address').notNull(),
     deployTxHash: text('deploy_tx_hash').notNull(),
+    // Off-chain display name; the contract has no such field. NULL until the
+    // owner names the treasury.
+    name: text('name'),
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -137,3 +141,41 @@ export const relayerAlerts = pgTable('relayer_alerts', {
   key: text('key').primaryKey(),
   lastSentAt: timestamp('last_sent_at', { withTimezone: true }).notNull(),
 })
+
+/**
+ * Names attached to addresses of a treasury, stored off-chain: the contracts
+ * keep only the addresses. One address can hold several roles in the same
+ * treasury, hence the role in the key.
+ */
+export const treasuryContacts = pgTable(
+  'treasury_contacts',
+  {
+    smartAccountId: text('smart_account_id').notNull(),
+    address: text('address').notNull(),
+    role: text('role').$type<'guardian' | 'signer' | 'beneficiary'>().notNull(),
+    name: text('name').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({
+      name: 'treasury_contacts_pkey',
+      columns: [table.smartAccountId, table.address, table.role],
+    }),
+    // Named explicitly: the generated default is 65 characters, over
+    // Postgres's 63-character identifier limit, and would be truncated.
+    foreignKey({
+      name: 'treasury_contacts_treasury_fk',
+      columns: [table.smartAccountId],
+      foreignColumns: [treasuries.smartAccountId],
+    }).onDelete('cascade'),
+    check(
+      'treasury_contacts_role_check',
+      sql`${table.role} = ANY (ARRAY['guardian'::text, 'signer'::text, 'beneficiary'::text])`
+    ),
+  ]
+)

@@ -18,6 +18,7 @@ import {
 import { STELLAR_CONFIG } from '@/config'
 import { assertFactoryUnchanged } from '@/lib/factoryCheck'
 import {
+  SubmissionRejectedError,
   getServer,
   invokeContractOperation,
   signEnvelope,
@@ -40,6 +41,49 @@ export type DeployAccountResult = {
   deployed: DeployedAccountResult
 }
 
+/** The guardian threshold the factory accepts: 1 to 20 (the guardian cap). */
+const MIN_GUARDIAN_THRESHOLD = 1
+const MAX_GUARDIAN_THRESHOLD = 20
+
+/**
+ * A transaction was (or may have been) submitted and its outcome is not
+ * known: it may still land. Nothing may be assumed deployed or undeployed,
+ * and the caller must not deploy again; re-check by `txHash` instead.
+ */
+export class DeployOutcomeUnknownError extends Error {
+  constructor(
+    readonly txHash: string,
+    options?: { cause?: unknown }
+  ) {
+    super(
+      `The deployment outcome is not known yet: the transaction may still be included. Transaction hash: ${txHash}. Check the hash before deploying again.`,
+      options
+    )
+    this.name = 'DeployOutcomeUnknownError'
+  }
+}
+
+export type DeployOptions = {
+  guardianThreshold: number
+  /** Called with the signed transaction's hash right before it is sent. */
+  onSubmitting?: (submission: { txHash: string; submittedAt: number }) => void
+}
+
+export type DeployResultReading =
+  | { kind: 'success'; deployed: DeployedAccountResult }
+  | { kind: 'failed' }
+  | { kind: 'unknown' }
+  | { kind: 'expired' }
+  /** Not found, and the RPC's history does not reach back far enough to
+   * tell whether it landed. */
+  | { kind: 'unverifiable' }
+
+// The transaction is built with setTimeout(120): past that it cannot be
+// included. 180 s leaves room for clock skew and ledger close.
+const INCLUSION_WINDOW_MS = 180_000
+// How far before submission the RPC history must start to prove absence.
+const HISTORY_MARGIN_MS = 60_000
+
 function randomSaltHex(): string {
   const bytes = new Uint8Array(32)
   crypto.getRandomValues(bytes)
@@ -58,7 +102,7 @@ function randomSaltHex(): string {
  * this is where that absence actually gets surfaced, to whoever tries to
  * use the feature rather than to every page load.
  */
-function requireFactoryConfig() {
+export function requireFactoryConfig() {
   const { accountFactoryId, relayerExecutorAddress } = STELLAR_CONFIG
   if (!accountFactoryId) {
     throw new Error(
@@ -110,8 +154,8 @@ function decodeDeployedAccount(value: unknown): DeployedAccountResult {
  * contracts) via account_factory.deploy_account — Tier 1 "guided" setup
  * (smart-contracts repo's docs/DAPP_INTEGRATION_SPEC.md §12.2/§12.3): the
  * connected wallet becomes owner + policy admin + recovery admin together,
- * with itself as the sole Signer::Delegated, guardian_threshold 1 (no
- * guardians registered yet — a follow-up step, not this call), and the
+ * with itself as the sole Signer::Delegated, the caller's
+ * `guardianThreshold` (1 to 20; no guardians are registered by this call), and the
  * shared relayer's known address as executor so it can service this
  * treasury's scheduled payments immediately.
  *
@@ -132,8 +176,19 @@ function decodeDeployedAccount(value: unknown): DeployedAccountResult {
  * deploys. The deployed instances are checked again at registration.
  */
 export async function deployAccount(
-  wallet: WalletSigning
+  wallet: WalletSigning,
+  options: DeployOptions
 ): Promise<DeployAccountResult> {
+  const { guardianThreshold, onSubmitting } = options
+  if (
+    !Number.isInteger(guardianThreshold) ||
+    guardianThreshold < MIN_GUARDIAN_THRESHOLD ||
+    guardianThreshold > MAX_GUARDIAN_THRESHOLD
+  ) {
+    throw new Error(
+      `The guardian threshold must be a whole number from ${MIN_GUARDIAN_THRESHOLD} to ${MAX_GUARDIAN_THRESHOLD}.`
+    )
+  }
   const { accountFactoryId, relayerExecutorAddress } = requireFactoryConfig()
   await assertFactoryUnchanged(accountFactoryId, wallet.address)
   const server = getServer()
@@ -145,7 +200,7 @@ export async function deployAccount(
     bytesN32ScVal(randomSaltHex()),
     xdr.ScVal.scvVec([signerDelegatedScVal(wallet.address)]),
     xdr.ScVal.scvMap([]),
-    u32ScVal(1),
+    u32ScVal(guardianThreshold),
     addressScVal(relayerExecutorAddress),
   ]
 
@@ -227,26 +282,98 @@ export async function deployAccount(
   const prepared = await server.prepareTransaction(tx)
   const signedTxXdr = await signEnvelope(wallet, prepared.toXDR())
 
-  const receipt = await submitSignedTransaction(
-    new Transaction(signedTxXdr, STELLAR_CONFIG.networkPassphrase)
+  const signedTx = new Transaction(
+    signedTxXdr,
+    STELLAR_CONFIG.networkPassphrase
   )
+  // The hash is fixed by the signed envelope, so it is known (and handed to
+  // the caller to persist) before anything is sent: whatever happens next,
+  // the transaction can be looked up by it.
+  const txHash = signedTx.hash().toString('hex')
+  onSubmitting?.({ txHash, submittedAt: Date.now() })
 
-  if (receipt.status !== 'SUCCESS') {
+  let receipt: TransactionReceipt
+  try {
+    receipt = await submitSignedTransaction(signedTx)
+  } catch (error) {
+    // Only a definitive rejection means nothing was deployed. Any other
+    // failure (network drop while sending or polling, DUPLICATE) leaves the
+    // transaction free to land.
+    if (error instanceof SubmissionRejectedError) throw error
+    throw new DeployOutcomeUnknownError(txHash)
+  }
+
+  if (receipt.status === 'FAILED') {
     throw new Error(
       `account_factory.deploy_account did not succeed (status: ${receipt.status}). No treasury was deployed.`
     )
+  }
+  if (receipt.status !== 'SUCCESS') {
+    throw new DeployOutcomeUnknownError(txHash)
   }
 
   // submitSignedTransaction already polled to a terminal status but only
   // returns {hash, status, latestLedger} -- fetch once more to read back
   // the DeployedAccount struct the call actually returned.
-  const txResult = await server.getTransaction(receipt.hash)
+  // The treasury exists on-chain by now, so any failure reading it back must
+  // not read as "nothing deployed": the caller re-checks by hash.
+  let deployed: DeployedAccountResult
+  try {
+    const txResult = await server.getTransaction(receipt.hash)
+    if (!('returnValue' in txResult) || !txResult.returnValue) {
+      throw new Error(
+        'deploy_account succeeded but its return value could not be read back — cannot recover the deployed contract addresses.'
+      )
+    }
+    deployed = decodeDeployedAccount(scValToNative(txResult.returnValue))
+  } catch (error) {
+    throw new DeployOutcomeUnknownError(txHash, { cause: error })
+  }
+  return { receipt, deployed }
+}
+
+/**
+ * Looks a previously submitted deployment up by hash, for a caller that lost
+ * the live submission (reload, timeout). NOT_FOUND is `unknown` while the
+ * transaction could still be included and `expired` once its 120 s window
+ * has certainly closed, at which point it can never land.
+ */
+export async function readDeployResult(
+  txHash: string,
+  submittedAt: number,
+  now = Date.now()
+): Promise<DeployResultReading> {
+  const txResult = await getServer().getTransaction(txHash)
+
+  if (txResult.status === 'FAILED') return { kind: 'failed' }
+  if (txResult.status === 'NOT_FOUND') {
+    if (now - submittedAt <= INCLUSION_WINDOW_MS) return { kind: 'unknown' }
+    // A node that has not yet closed a ledger past the inclusion window
+    // cannot say the transaction never landed: keep waiting.
+    const latest = Number(txResult.latestLedgerCloseTime) * 1000
+    if (
+      !Number.isFinite(latest) ||
+      latest < submittedAt + INCLUSION_WINDOW_MS
+    ) {
+      return { kind: 'unknown' }
+    }
+    // The RPC keeps a limited history. Absence proves "never landed" only
+    // when that history started before the submission (with a minute of
+    // slack); otherwise the transaction may have landed and been pruned.
+    const oldest = Number(txResult.oldestLedgerCloseTime) * 1000
+    return oldest > 0 &&
+      Number.isFinite(oldest) &&
+      oldest <= submittedAt - HISTORY_MARGIN_MS
+      ? { kind: 'expired' }
+      : { kind: 'unverifiable' }
+  }
   if (!('returnValue' in txResult) || !txResult.returnValue) {
     throw new Error(
       'deploy_account succeeded but its return value could not be read back — cannot recover the deployed contract addresses.'
     )
   }
-
-  const deployed = decodeDeployedAccount(scValToNative(txResult.returnValue))
-  return { receipt, deployed }
+  return {
+    kind: 'success',
+    deployed: decodeDeployedAccount(scValToNative(txResult.returnValue)),
+  }
 }

@@ -14,14 +14,21 @@ vi.mock('@/config', () => ({
   toNetworkConfig: () => ({}),
 }))
 
-const server = vi.hoisted(() => ({ getLedgerEntries: vi.fn() }))
+const server = vi.hoisted(() => ({
+  getLedgerEntries: vi.fn(),
+  sendTransaction: vi.fn(),
+}))
 vi.mock('sta-sdk', async (importOriginal) => ({
   ...(await importOriginal<typeof import('sta-sdk')>()),
   serverFor: () => server,
 }))
 
-const { describeSubmissionRejection, loadAssetRule } =
-  await import('@/lib/stellarClient')
+const {
+  SubmissionRejectedError,
+  describeSubmissionRejection,
+  loadAssetRule,
+  submitSignedTransaction,
+} = await import('@/lib/stellarClient')
 const { assetRuleLedgerKey } = await import('@/lib/assetRule')
 
 function rejection(result: xdr.TransactionResultResult) {
@@ -128,5 +135,31 @@ describe('loadAssetRule', () => {
     })
 
     await expect(loadAssetRule(POLICY_ENGINE, ASSET)).resolves.toBeNull()
+  })
+})
+
+describe('submitSignedTransaction', () => {
+  const signedTx = {} as never
+
+  it.each(['ERROR', 'TRY_AGAIN_LATER'])(
+    'throws SubmissionRejectedError when the RPC answers %s',
+    async (status) => {
+      server.sendTransaction.mockResolvedValue({ status })
+
+      await expect(submitSignedTransaction(signedTx)).rejects.toBeInstanceOf(
+        SubmissionRejectedError
+      )
+    }
+  )
+
+  it('keeps DUPLICATE a plain error: the transaction may well land', async () => {
+    server.sendTransaction.mockResolvedValue({ status: 'DUPLICATE' })
+
+    const failure = await submitSignedTransaction(signedTx).catch(
+      (error: unknown) => error
+    )
+
+    expect(failure).toBeInstanceOf(Error)
+    expect(failure).not.toBeInstanceOf(SubmissionRejectedError)
   })
 })

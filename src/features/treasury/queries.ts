@@ -1,9 +1,13 @@
 'use client'
 
 import { StrKey } from '@stellar/stellar-sdk'
-import { useQuery } from '@tanstack/react-query'
+import { useQueries, useQuery } from '@tanstack/react-query'
 
 import { STELLAR_CONFIG } from '@/config'
+import {
+  type GuardianStatus,
+  plannedStatus,
+} from '@/features/treasury/guardian-resume'
 import { fetchRelayerJobs } from '@/features/treasury/relayer-client'
 import {
   fetchMyTreasuries,
@@ -11,6 +15,7 @@ import {
 } from '@/features/treasury/treasuryRegistryClient'
 import { resolveAssetUnit } from '@/lib/amount'
 import type { ContractSet } from '@/lib/env'
+import type { PolicyOperation } from '@/lib/operationRule'
 import { relayerJobsPollInterval } from '@/lib/relayer/jobStatus'
 import {
   checkIsGuardian,
@@ -19,7 +24,9 @@ import {
   loadAssetRule,
   loadAssetSymbol,
   loadContextRules,
+  loadOperationAllowed,
   loadOwner,
+  loadRecoveryState,
   loadScheduledIntents,
   loadTreasurySnapshot,
 } from '@/lib/stellarClient'
@@ -52,8 +59,15 @@ export const treasuryKeys = {
   // No wallet in the key -- the read takes no source account.
   assetRule: (policyEngineId: string, assetId: string) =>
     ['treasury', 'assetRule', policyEngineId, assetId] as const,
+  operationAllowed: (policyEngineId: string, operation: string) =>
+    ['treasury', 'operationAllowed', policyEngineId, operation] as const,
+  recoveryState: (recoveryManagerId: string) =>
+    ['treasury', 'recoveryState', recoveryManagerId] as const,
   isGuardian: (address: string, recoveryManagerId: string) =>
     ['treasury', 'isGuardian', address, recoveryManagerId] as const,
+  // The address asked about, not the asker: the check's source is the owner.
+  plannedGuardian: (recoveryManagerId: string, guardian: string) =>
+    ['treasury', 'plannedGuardian', recoveryManagerId, guardian] as const,
 }
 
 export function useTreasurySnapshot(
@@ -193,6 +207,35 @@ export function useAssetRule(policyEngineId: string, assetId: string) {
 }
 
 /**
+ * Whether `operation` (`transfer` or `split`) is allowed in the treasury's
+ * policy engine. Ledger read, no wallet needed; disabled until the id is set.
+ */
+export function useOperationAllowed(
+  policyEngineId: string,
+  operation: PolicyOperation
+) {
+  return useQuery({
+    queryKey: treasuryKeys.operationAllowed(policyEngineId, operation),
+    queryFn: () => loadOperationAllowed(policyEngineId, operation),
+    enabled: policyEngineId !== '',
+    staleTime: 30_000,
+  })
+}
+
+/**
+ * The recovery manager's guardian threshold and count. `data` is `null` when
+ * it has no instance entry. Disabled until the id is set.
+ */
+export function useRecoveryState(recoveryManagerId: string) {
+  return useQuery({
+    queryKey: treasuryKeys.recoveryState(recoveryManagerId),
+    queryFn: () => loadRecoveryState(recoveryManagerId),
+    enabled: recoveryManagerId !== '',
+    staleTime: 30_000,
+  })
+}
+
+/**
  * Every scheduled payment the registry still has creation events for.
  *
  * Keyed on the registry rather than the smart account: the ids come from that
@@ -248,6 +291,40 @@ export function useIsGuardian(
       checkIsGuardian(address as string, address as string, contracts),
     enabled: address !== null,
     staleTime: 30_000,
+  })
+}
+
+/**
+ * Whether each planned guardian is on chain already (`is_guardian` is true
+ * from the moment `add_guardian` lands, activation delay included). Unlike
+ * `useIsGuardian`, the simulation's source is `owner` (an existing account),
+ * so it works for an unfunded G address or a C address. Each answer is
+ * `yes` / `no` once read, `loading` meanwhile and `error` when it failed;
+ * the caller must trust only `yes` / `no`.
+ */
+export function usePlannedGuardianStatus(
+  owner: string | null,
+  addresses: readonly string[],
+  contracts: ContractSet
+): Record<string, GuardianStatus> {
+  return useQueries({
+    queries: addresses.map((guardian) => ({
+      queryKey: treasuryKeys.plannedGuardian(
+        contracts.recoveryManager,
+        guardian
+      ),
+      queryFn: () => checkIsGuardian(owner as string, guardian, contracts),
+      enabled: owner !== null,
+      staleTime: 15_000,
+      retry: 1,
+    })),
+    combine: (results) =>
+      Object.fromEntries(
+        addresses.map((guardian, i): [string, GuardianStatus] => [
+          guardian,
+          plannedStatus(results[i]),
+        ])
+      ),
   })
 }
 

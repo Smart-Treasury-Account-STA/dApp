@@ -58,6 +58,8 @@ export type RelayerSessionState = {
   active: boolean
   /** The Stellar address the session belongs to, or null when there is none. */
   subject: string | null
+  /** False when this deployment cannot open sessions at all (no token or sign-in host). */
+  available: boolean
 }
 
 /**
@@ -73,17 +75,44 @@ export async function probeRelayerSession(): Promise<RelayerSessionState> {
     const response = await fetch(apiUrl('/api/relayer/session'), {
       credentials: 'same-origin',
     })
-    if (!response.ok) return { active: false, subject: null }
+    if (!response.ok) return { active: false, subject: null, available: false }
     const payload = (await response.json()) as {
       active?: boolean
       subject?: string | null
+      available?: boolean
     }
     return {
       active: payload.active === true,
       subject: payload.subject ?? null,
+      available: payload.available === true,
     }
   } catch {
-    return { active: false, subject: null }
+    return { active: false, subject: null, available: false }
+  }
+}
+
+/**
+ * Like `probeRelayerSession`, but a failure is an error, not an answer: a
+ * non-ok response or a transport failure throws, so a query keeps its last
+ * good data instead of reading a hiccup as "sign-in is not configured". A 200
+ * is parsed as the server states it, `available` included.
+ */
+export async function fetchRelayerSessionState(): Promise<RelayerSessionState> {
+  const response = await fetch(apiUrl('/api/relayer/session'), {
+    credentials: 'same-origin',
+  })
+  if (!response.ok) {
+    throw new Error(`Could not check sign-in (${response.status}).`)
+  }
+  const payload = (await response.json()) as {
+    active?: boolean
+    subject?: string | null
+    available?: boolean
+  }
+  return {
+    active: payload.active === true,
+    subject: payload.subject ?? null,
+    available: payload.available === true,
   }
 }
 

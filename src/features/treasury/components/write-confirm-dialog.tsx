@@ -52,6 +52,28 @@ function summaryWithAddresses(summary: string): ReactNode[] {
   return parts
 }
 
+/** The consequences `collectWriteWarnings` found, as the confirm step lists
+ * them. Renders nothing when there are none. */
+export function WriteWarningList({ warnings }: { warnings: WriteWarning[] }) {
+  if (warnings.length === 0) return null
+  return (
+    <ul className="grid gap-2">
+      {warnings.map((warning) => (
+        <li
+          className={
+            warning.severity === 'block'
+              ? 'border-danger/40 bg-danger/10 text-danger rounded-md border p-3 text-xs leading-relaxed font-medium'
+              : 'border-warning/40 bg-warning/10 text-warning rounded-md border p-3 text-xs leading-relaxed'
+          }
+          key={warning.message}
+        >
+          {warning.message}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
 /**
  * The confirm step every write in this dApp passes through: summary, the
  * consequences `collectWriteWarnings` found, then sign.
@@ -101,22 +123,7 @@ export function WriteConfirmDialog({
           {pending ? summaryWithAddresses(pending.operation.summary) : null}
         </p>
 
-        {pending && pending.warnings.length > 0 ? (
-          <ul className="grid gap-2">
-            {pending.warnings.map((warning) => (
-              <li
-                className={
-                  warning.severity === 'block'
-                    ? 'border-danger/40 bg-danger/10 text-danger rounded-md border p-3 text-xs leading-relaxed font-medium'
-                    : 'border-warning/40 bg-warning/10 text-warning rounded-md border p-3 text-xs leading-relaxed'
-                }
-                key={warning.message}
-              >
-                {warning.message}
-              </li>
-            ))}
-          </ul>
-        ) : null}
+        {pending ? <WriteWarningList warnings={pending.warnings} /> : null}
 
         {pending && blocks.length > 0 ? (
           // The escape hatch that keeps a "block" from being a dead end. Every

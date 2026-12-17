@@ -10,7 +10,7 @@ import {
 } from '@/lib/contractPins'
 import type { TreasuryRole } from '@/lib/contractPins'
 
-const FACTORY_CHANGED =
+export const FACTORY_CHANGED =
   'Factory code changed since publication — deployment stopped.'
 
 /** contractPins role -> `get_wasm_hashes` field. */

@@ -118,6 +118,7 @@ describe('sign-in, challenge to session', () => {
     expect(await probe.json()).toEqual({
       active: true,
       subject: wallet.publicKey(),
+      available: true,
     })
   })
 

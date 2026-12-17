@@ -1,3 +1,4 @@
+import { shortAddress } from '@/lib/display'
 import type { ContextRule } from '@/types'
 
 /**
@@ -129,4 +130,30 @@ export function offeredWallets(): ReadonlyArray<{ id: string; name: string }> {
 export function offeredWalletsText(): string {
   const names = WALLET_NAMES.map(([, name]) => name)
   return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
+}
+
+/**
+ * What a treasury is called on screen: its name when one is known, else its
+ * short address. Names are off-chain and readable only through the wallet
+ * session, so without one the address stands in.
+ */
+export function treasuryLabel(
+  name: string | null | undefined,
+  smartAccountId: string
+): string {
+  return name ? name : shortAddress(smartAccountId)
+}
+
+/**
+ * Whether a probed relayer session is live for `address`. A session is
+ * proof for one address only: another wallet's cookie, or no read yet,
+ * counts as no session.
+ */
+export function sessionActiveFor(
+  state: { active: boolean; subject: string | null } | undefined,
+  address: string | null
+): boolean {
+  return Boolean(
+    state && address !== null && state.active && state.subject === address
+  )
 }

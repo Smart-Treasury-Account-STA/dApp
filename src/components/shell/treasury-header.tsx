@@ -1,3 +1,5 @@
+'use client'
+
 import Link from 'next/link'
 
 import { ChevronLeft } from 'lucide-react'
@@ -5,9 +7,10 @@ import { ChevronLeft } from 'lucide-react'
 import { NetworkBadge } from '@/components/shell/network-badge'
 import { ThemeToggle } from '@/components/shell/theme-toggle'
 import { WalletMenu } from '@/components/shell/wallet-menu'
-import { shortAddress } from '@/lib/display'
-import { TREASURY_PAGE_LABEL } from '@/lib/shell'
+import { useTreasuryContext } from '@/features/treasury/treasury-context'
+import { TREASURY_PAGE_LABEL, treasuryLabel } from '@/lib/shell'
 import type { TreasuryPage } from '@/lib/shell'
+import { cn } from '@/lib/utils'
 
 /** The treasury app's top bar: breadcrumbs on the left, the theme
  * switcher, the network and the wallet on the right. */
@@ -18,6 +21,7 @@ export function TreasuryHeader({
   page: TreasuryPage | null
   smartAccountId: string
 }) {
+  const { name } = useTreasuryContext()
   return (
     <header className="border-border bg-card flex flex-wrap items-center justify-between gap-4 border-b px-10 py-4 max-sm:px-4">
       <nav
@@ -31,7 +35,12 @@ export function TreasuryHeader({
         <span aria-hidden className="text-faint">
           /
         </span>
-        <span className="font-mono">{shortAddress(smartAccountId)}</span>
+        <span
+          className={cn('max-w-[24ch] truncate', !name && 'font-mono')}
+          title={name ?? undefined}
+        >
+          {treasuryLabel(name, smartAccountId)}
+        </span>
         {page ? (
           <>
             <span aria-hidden className="text-faint">

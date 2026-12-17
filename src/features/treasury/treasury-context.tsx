@@ -4,12 +4,19 @@ import { createContext, useContext } from 'react'
 import type { ReactNode } from 'react'
 
 import type { ContractSet } from '@/lib/env'
-import type { TreasuryRecord } from '@/lib/treasuryRegistry/types'
+import type {
+  TreasuryContact,
+  TreasuryRecord,
+} from '@/lib/treasuryRegistry/types'
 
 export type TreasuryContextValue = {
   smartAccountId: string
   contracts: ContractSet
   record: TreasuryRecord
+  /** Off-chain; null without a live session for the connected wallet. */
+  name: string | null
+  /** Off-chain, creator only; empty without a live session. */
+  contacts: TreasuryContact[]
 }
 
 const TreasuryContext = createContext<TreasuryContextValue | null>(null)

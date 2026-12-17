@@ -1,0 +1,141 @@
+import { type CreateDraft, readDraft } from './draft'
+import { type CreateTreasuryForm, createTreasurySchema } from './form'
+
+/**
+ * Pure decisions of the create-treasury wizard, kept out of the components so
+ * they can be tested without a DOM.
+ */
+
+/**
+ * The form the treasury is created from. Skipping guardians keeps the rows in
+ * form state (so Back restores them) but creates with none.
+ */
+export function effectiveForm(
+  values: CreateTreasuryForm,
+  skipGuardians: boolean
+): CreateTreasuryForm {
+  return { ...values, guardians: skipGuardians ? [] : values.guardians }
+}
+
+/**
+ * The draft to store on a step change, or null when there is nothing to store
+ * yet or the stored one must not be touched. A draft that already holds a
+ * deploy is the runner's, and the wizard never overwrites it. Rows that do
+ * not parse yet would make `readDraft` drop the whole draft, so they are not
+ * written.
+ */
+export function formDraft({
+  existing,
+  network,
+  owner,
+  skipGuardians,
+  values,
+}: {
+  existing: CreateDraft | null
+  network: string
+  owner: string
+  skipGuardians: boolean
+  values: CreateTreasuryForm
+}): CreateDraft | null {
+  if (existing?.deploy || existing?.deployed) return null
+  const parsed = createTreasurySchema.safeParse(
+    effectiveForm(values, skipGuardians)
+  )
+  if (!parsed.success) return null
+  return { v: 1, owner, network, form: parsed.data }
+}
+
+/** A stored draft is used only for the wallet and network that wrote it. */
+export function usableDraft(
+  draft: CreateDraft | null,
+  owner: string,
+  network: string
+): CreateDraft | null {
+  return draft && draft.owner === owner && draft.network === network
+    ? draft
+    : null
+}
+
+/** Reads the draft for this wallet and network, or null (also without storage). */
+export function loadDraft(
+  storage: Pick<Storage, 'getItem'> | null,
+  key: string,
+  owner: string,
+  network: string
+): CreateDraft | null {
+  return storage ? usableDraft(readDraft(storage, key), owner, network) : null
+}
+
+export type PageState =
+  | { kind: 'connect' }
+  | { kind: 'refuse' }
+  | { kind: 'unconfigured'; deploy: boolean; signIn: boolean }
+  | { kind: 'loading' }
+  | { kind: 'session-error' }
+  | { kind: 'resume'; draft: CreateDraft }
+  | { kind: 'wizard'; initialForm?: CreateTreasuryForm }
+
+/** Which screen `/treasuries/new` shows, in the order the spec lists them. */
+export function pageState({
+  canSignIn,
+  connected,
+  deployNotConfigured,
+  draft,
+  sessionAvailable,
+  sessionError,
+}: {
+  canSignIn: boolean
+  connected: boolean
+  deployNotConfigured: boolean
+  draft: CreateDraft | null
+  /** Undefined while the probe is still running. */
+  sessionAvailable: boolean | undefined
+  /** The probe failed and there is no earlier answer to fall back on. */
+  sessionError: boolean
+}): PageState {
+  if (!connected) return { kind: 'connect' }
+  if (!canSignIn) return { kind: 'refuse' }
+  if (deployNotConfigured) {
+    return {
+      kind: 'unconfigured',
+      deploy: true,
+      signIn: sessionAvailable === false,
+    }
+  }
+  // A draft that holds a deploy is resumed whatever the sign-in probe says:
+  // the runner needs the hash, and a flaky probe must never unmount it.
+  if (draft?.deploy || draft?.deployed) return { kind: 'resume', draft }
+  if (sessionError && sessionAvailable === undefined) {
+    return { kind: 'session-error' }
+  }
+  if (sessionAvailable === false) {
+    return { kind: 'unconfigured', deploy: false, signIn: true }
+  }
+  if (sessionAvailable === undefined) return { kind: 'loading' }
+  return draft
+    ? { kind: 'wizard', initialForm: draft.form }
+    : { kind: 'wizard' }
+}
+
+/** Continue on Guardians: no rows behaves like Skip, rows get validated. */
+export function guardiansContinue(rowCount: number): 'skip' | 'validate' {
+  return rowCount === 0 ? 'skip' : 'validate'
+}
+
+/**
+ * What entering the runner does. Another tab may have started a deploy for the
+ * same wallet and network since this page loaded, and its draft holds the
+ * transaction hash, so a stored deploy is resumed, never overwritten.
+ */
+export function draftForCreate(
+  stored: CreateDraft | null,
+  form: CreateTreasuryForm,
+  owner: string,
+  network: string
+):
+  | { kind: 'write'; draft: CreateDraft }
+  | { kind: 'resume'; draft: CreateDraft } {
+  if (stored?.deploy || stored?.deployed)
+    return { kind: 'resume', draft: stored }
+  return { kind: 'write', draft: { v: 1, owner, network, form } }
+}

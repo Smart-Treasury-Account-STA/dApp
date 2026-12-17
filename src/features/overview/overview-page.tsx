@@ -12,9 +12,11 @@ import { TokenLabel } from '@/components/shell/token-mark'
 import { Button } from '@/components/ui/button'
 import { DepositDialog } from '@/features/overview/deposit-dialog'
 import { balanceView } from '@/features/overview/overview-state'
+import { paymentsState } from '@/features/security/payments-state'
 import {
   useAssetDecimals,
   useAssetHolding,
+  useOperationAllowed,
   useTreasurySnapshot,
 } from '@/features/treasury/queries'
 import { useTreasuryContext } from '@/features/treasury/treasury-context'
@@ -72,6 +74,10 @@ export function OverviewPage() {
   // connected, the configured default before, so the page reads either way.
   const source = simulationSourceAddress(wallet.address)
   const snapshotQuery = useTreasurySnapshot(source, contracts)
+  const payments = paymentsState(
+    useOperationAllowed(contracts.policyEngine, 'transfer'),
+    useOperationAllowed(contracts.policyEngine, 'split')
+  )
   const [depositOpen, setDepositOpen] = useState(false)
 
   return (
@@ -112,6 +118,18 @@ export function OverviewPage() {
       >
         Overview
       </PageHeading>
+
+      {payments.kind === 'disabled' ? (
+        <p className="text-muted-foreground m-0 text-sm">
+          Payments aren&apos;t enabled yet.{' '}
+          <Link
+            className="text-info"
+            href={treasuryHref(smartAccountId, 'security')}
+          >
+            Open Security
+          </Link>
+        </p>
+      ) : null}
 
       <section aria-label="Balances" className="flex flex-wrap gap-4">
         {supportedTokens().map((token) => (

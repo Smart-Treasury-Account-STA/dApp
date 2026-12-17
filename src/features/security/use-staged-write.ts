@@ -35,10 +35,13 @@ export function useStagedWrite({
   contracts,
   currentVersion,
   wallet,
+  onWritten,
 }: {
   contracts: ContractSet
   currentVersion: number
   wallet: WalletState
+  /** Runs after a confirmed write, once `['treasury']` is invalidated. */
+  onWritten?: () => void
 }) {
   const queryClient = useQueryClient()
   const [pending, setPending] = useState<StagedWrite | null>(null)
@@ -93,6 +96,7 @@ export function useStagedWrite({
       )
       setPending(null)
       void queryClient.invalidateQueries({ queryKey: ['treasury'] })
+      onWritten?.()
     },
     onError: (error) => {
       showNoticeToast({

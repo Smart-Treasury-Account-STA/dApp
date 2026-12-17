@@ -14,6 +14,17 @@ export type TreasuryRecord = {
   createdAt: string
 }
 
+export type ContactRole = 'guardian' | 'signer' | 'beneficiary'
+
+/** A name attached, off-chain, to an address of a treasury. */
+export type TreasuryContact = {
+  address: string
+  role: ContactRole
+  name: string
+}
+
+export type ContactInput = TreasuryContact
+
 export type CreateTreasuryInput = {
   smartAccountId: string
   policyEngineId: string

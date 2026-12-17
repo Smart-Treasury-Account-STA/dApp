@@ -3,7 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   closeRelayerSession,
   ensureRelayerSession,
+  fetchRelayerSessionState,
   openWalletRelayerSession,
+  probeRelayerSession,
 } from '@/features/treasury/relayer-client'
 
 vi.mock('@/lib/basePath', () => ({ apiUrl: (path: string) => path }))
@@ -153,5 +155,63 @@ describe('closeRelayerSession', () => {
     fetchMock.mockRejectedValueOnce(new Error('offline'))
 
     await expect(closeRelayerSession()).resolves.toBeUndefined()
+  })
+})
+
+describe('probeRelayerSession', () => {
+  it('reads available from the server', async () => {
+    fetchMock.mockResolvedValueOnce(
+      json({ active: true, subject: ADDRESS, available: true })
+    )
+    expect(await probeRelayerSession()).toEqual({
+      active: true,
+      subject: ADDRESS,
+      available: true,
+    })
+  })
+
+  it('treats a missing available as false', async () => {
+    fetchMock.mockResolvedValueOnce(json({ active: false, subject: null }))
+    expect((await probeRelayerSession()).available).toBe(false)
+  })
+
+  it('gives available false on a failed response and on a network error', async () => {
+    fetchMock.mockResolvedValueOnce(json({}, false))
+    expect(await probeRelayerSession()).toEqual({
+      active: false,
+      subject: null,
+      available: false,
+    })
+    fetchMock.mockRejectedValueOnce(new Error('offline'))
+    expect((await probeRelayerSession()).available).toBe(false)
+  })
+})
+
+describe('fetchRelayerSessionState', () => {
+  it('parses a 200 as the server states it', async () => {
+    fetchMock.mockResolvedValueOnce(
+      json({ active: true, subject: ADDRESS, available: true })
+    )
+    expect(await fetchRelayerSessionState()).toEqual({
+      active: true,
+      subject: ADDRESS,
+      available: true,
+    })
+    fetchMock.mockResolvedValueOnce(json({ active: false, available: false }))
+    expect(await fetchRelayerSessionState()).toEqual({
+      active: false,
+      subject: null,
+      available: false,
+    })
+  })
+
+  it('throws on a non-ok response instead of answering "not available"', async () => {
+    fetchMock.mockResolvedValueOnce(json({}, false))
+    await expect(fetchRelayerSessionState()).rejects.toThrow(/sign-in/)
+  })
+
+  it('throws on a transport failure', async () => {
+    fetchMock.mockRejectedValueOnce(new TypeError('network'))
+    await expect(fetchRelayerSessionState()).rejects.toThrow(/network/)
   })
 })

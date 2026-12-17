@@ -3,9 +3,7 @@
 import { useMemo } from 'react'
 
 import Link from 'next/link'
-import { useRouter } from 'next/navigation'
 
-import { useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   CalendarDays,
   ChevronRight,
@@ -15,11 +13,11 @@ import {
   Vault,
   Wallet,
 } from 'lucide-react'
-import { toast } from 'sonner'
 
 import { AccessHeader } from '@/components/shell/access-header'
 import { PageHeading } from '@/components/shell/page-heading'
 import { RoleBadge } from '@/components/shell/role-badge'
+import { ShowNamesButton } from '@/components/shell/show-names-button'
 import { TreasuryStatusBadge } from '@/components/shell/status-badge'
 import { TokenMark } from '@/components/shell/token-mark'
 import { useConnectWallet } from '@/components/shell/wallet-menu'
@@ -34,46 +32,19 @@ import {
   useMyTreasuries,
   useTreasurySnapshot,
 } from '@/features/treasury/queries'
+import { useMyTreasuryNames } from '@/features/treasury/use-treasury-names'
 import {
-  DeployedCodeMismatchError,
-  registerTreasury,
-} from '@/features/treasury/treasuryRegistryClient'
-import { deployAccount } from '@/lib/deployAccount'
-import { shortAddress } from '@/lib/display'
+  DEPLOY_NOT_CONFIGURED,
+  DEPLOY_NOT_CONFIGURED_MESSAGE,
+} from '@/lib/deployConfig'
 import type { ContractSet } from '@/lib/env'
-import { errorMessage } from '@/lib/errorMessage'
-import { truncateAddress } from '@/lib/format'
-import { treasuryHref } from '@/lib/shell'
+import { treasuryHref, treasuryLabel } from '@/lib/shell'
 import { supportedTokens } from '@/lib/tokens'
 import type { Token } from '@/lib/tokens'
 import { toContractSet } from '@/lib/treasuryRegistry/types'
-import type {
-  CreateTreasuryInput,
-  TreasuryRecord,
-} from '@/lib/treasuryRegistry/types'
-import { walletSigner } from '@/lib/writeAuth'
+import type { TreasuryRecord } from '@/lib/treasuryRegistry/types'
+import { cn } from '@/lib/utils'
 import { useWallet } from '@/providers/wallet-provider'
-
-const DEPLOY_NOT_CONFIGURED =
-  !STELLAR_CONFIG.accountFactoryId || !STELLAR_CONFIG.relayerExecutorAddress
-
-/**
- * Registration is a second, separate step after a real on-chain deploy --
- * if it fails (network hiccup, or a rejected TreasuryConflictError), the
- * treasury still genuinely exists on-chain; only the dApp's own registry
- * entry is missing. Distinguishing this from a deploy failure matters
- * because the fix is "retry registering this address," not "redeploy" --
- * redeploying would spend another six wallet signatures and testnet fees
- * to create a second, different treasury the user didn't need.
- */
-class RegistrationFailedAfterDeployError extends Error {
-  constructor(
-    public readonly input: CreateTreasuryInput,
-    cause: unknown
-  ) {
-    super(errorMessage(cause))
-  }
-}
 
 const createButtonClass = 'h-11 rounded-[10px] px-[18px]'
 
@@ -108,13 +79,15 @@ function CardBalance({
   )
 }
 
-/** One treasury, as a `Treasuries.dc.html` card. Names arrive in slice 2,
- * so the short address is the title. Listed because the registry has the
- * connected wallet as its owner. */
+/** One treasury, as a `Treasuries.dc.html` card. The name is the title once
+ * the session shows it, else the short address. Listed because the registry
+ * has the connected wallet as its owner. */
 function TreasuryCard({
+  name,
   record,
   source,
 }: {
+  name: string | undefined
   record: TreasuryRecord
   source: string
 }) {
@@ -130,8 +103,14 @@ function TreasuryCard({
       href={treasuryHref(record.smartAccountId, 'overview')}
     >
       <div className="flex items-start justify-between gap-3">
-        <span className="font-mono text-[17px] font-semibold">
-          {shortAddress(record.smartAccountId)}
+        <span
+          className={cn(
+            'min-w-0 truncate text-[17px] font-semibold',
+            !name && 'font-mono'
+          )}
+          title={name}
+        >
+          {treasuryLabel(name, record.smartAccountId)}
         </span>
         <ChevronRight
           aria-hidden
@@ -186,118 +165,20 @@ const EMPTY_FEATURES = [
  * My treasuries, as `Treasuries.dc.html` and `TreasuriesEmpty.dc.html`:
  * the treasuries the connected wallet owns, and Create treasury.
  *
- * Creating still runs the single-step deploy (six wallet approvals, then
- * registration, with a registration-only retry); the wizard is slice 2.
+ * Create treasury opens the wizard at `/treasuries/new`.
  */
 export function TreasuryList() {
-  const router = useRouter()
-  const queryClient = useQueryClient()
   const { wallet } = useWallet()
   const connectWallet = useConnectWallet()
   const treasuriesQuery = useMyTreasuries(wallet.address)
-
-  const registerMutation = useMutation({
-    mutationFn: (input: CreateTreasuryInput) => registerTreasury(input),
-    onSuccess: (treasury) => {
-      toast.success('Treasury registered', {
-        description: `${truncateAddress(treasury.smartAccountId)} is ready to configure.`,
-      })
-      // Without this, "My Treasuries" keeps showing its 30s-stale list
-      // (useMyTreasuries' staleTime) until a hard refresh, even though the
-      // new treasury already exists in the registry.
-      queryClient.invalidateQueries({
-        queryKey: ['treasuries', 'mine', wallet.address],
-      })
-      router.push(`/treasuries/${treasury.smartAccountId}`)
-    },
-    onError: (error, input) => {
-      if (error instanceof DeployedCodeMismatchError) {
-        // Retrying cannot help: the code is what it is.
-        toast.error('Do not fund this treasury', {
-          description: error.message,
-        })
-        return
-      }
-      toast.error('Registration failed', {
-        description: errorMessage(error),
-        action: {
-          label: 'Retry',
-          onClick: () => registerMutation.mutate(input),
-        },
-      })
-    },
-  })
-
-  const deployMutation = useMutation({
-    mutationFn: async () => {
-      if (!wallet.address) throw new Error('Connect a wallet first.')
-      const { receipt, deployed } = await deployAccount(
-        walletSigner(wallet.address)
-      )
-      const input: CreateTreasuryInput = {
-        ...deployed,
-        ownerAddress: wallet.address,
-        executorAddress: STELLAR_CONFIG.relayerExecutorAddress as string,
-        deployTxHash: receipt.hash,
-      }
-      try {
-        return await registerTreasury(input)
-      } catch (error) {
-        // F4 post-deploy check: registration verifies the deployed code. A
-        // mismatch is not a registration hiccup to retry.
-        if (error instanceof DeployedCodeMismatchError) throw error
-        throw new RegistrationFailedAfterDeployError(input, error)
-      }
-    },
-    onMutate: () => {
-      toast.info('Deploying treasury', {
-        description:
-          // One envelope signature: the wallet is the transaction's source,
-          // so every require_auth() in deploy_account is covered by it
-          // (measured on testnet, 2026-12-13: 0 auth entries, 1 envelope).
-          'Approve the transaction in your wallet. It creates the treasury and its five contracts in one step.',
-      })
-    },
-    onSuccess: (treasury) => {
-      toast.success('Treasury deployed', {
-        description: `${truncateAddress(treasury.smartAccountId)} is ready to configure.`,
-      })
-      queryClient.invalidateQueries({
-        queryKey: ['treasuries', 'mine', wallet.address],
-      })
-      router.push(`/treasuries/${treasury.smartAccountId}`)
-    },
-    onError: (error) => {
-      if (error instanceof DeployedCodeMismatchError) {
-        toast.error('Do not fund this treasury', {
-          description: error.message,
-        })
-        return
-      }
-      if (error instanceof RegistrationFailedAfterDeployError) {
-        toast.error('Deployed, but registration failed', {
-          description: `${truncateAddress(error.input.smartAccountId)} exists on-chain — retry registering it rather than deploying again.`,
-          action: {
-            label: 'Retry registration',
-            onClick: () => registerMutation.mutate(error.input),
-          },
-        })
-        return
-      }
-      toast.error('Deployment failed', {
-        description: errorMessage(error),
-      })
-    },
-  })
+  const namesQuery = useMyTreasuryNames(wallet.address)
 
   const createButton = (className: string) => (
-    <Button
-      className={className}
-      disabled={DEPLOY_NOT_CONFIGURED || deployMutation.isPending}
-      onClick={() => deployMutation.mutate()}
-    >
-      <Plus size={16} strokeWidth={2.2} />
-      {deployMutation.isPending ? 'Creating treasury…' : 'Create treasury'}
+    <Button asChild className={className}>
+      <Link href="/treasuries/new">
+        <Plus size={16} strokeWidth={2.2} />
+        Create treasury
+      </Link>
     </Button>
   )
 
@@ -311,7 +192,14 @@ export function TreasuryList() {
         <WalletNetworkBanner />
 
         <PageHeading
-          actions={hasTreasuries ? createButton(createButtonClass) : undefined}
+          actions={
+            wallet.address ? (
+              <>
+                <ShowNamesButton />
+                {hasTreasuries ? createButton(createButtonClass) : null}
+              </>
+            ) : undefined
+          }
           // Signer and guardian roles are not listed until slice 4, so this
           // says "own" where the mockup says "own, sign for or protect".
           subtitle="Treasuries you own."
@@ -354,6 +242,7 @@ export function TreasuryList() {
             {treasuries.map((treasury) => (
               <TreasuryCard
                 key={treasury.smartAccountId}
+                name={namesQuery.data?.[treasury.smartAccountId]}
                 record={treasury}
                 source={wallet.address as string}
               />
@@ -396,9 +285,7 @@ export function TreasuryList() {
 
         {wallet.address && DEPLOY_NOT_CONFIGURED ? (
           <p className="text-muted-foreground text-xs">
-            Deployment is not configured on this environment
-            (NEXT_PUBLIC_ACCOUNT_FACTORY_ID /
-            NEXT_PUBLIC_RELAYER_EXECUTOR_ADDRESS are unset).
+            {DEPLOY_NOT_CONFIGURED_MESSAGE}
           </p>
         ) : null}
       </main>
