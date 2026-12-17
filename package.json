@@ -65,7 +65,11 @@
     "node": "24.x"
   },
   "simple-git-hooks": {
-    "pre-commit": "pnpm exec lint-staged"
+    "pre-commit": "pnpm exec lint-staged",
+    "preserveUnused": [
+      "commit-msg",
+      "pre-push"
+    ]
   },
   "lint-staged": {
     "*.{js,jsx,mjs,cjs,ts,tsx,json,css,md}": "prettier --write --ignore-unknown"
