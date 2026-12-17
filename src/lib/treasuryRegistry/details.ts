@@ -1,13 +1,22 @@
-import { and, asc, eq, isNotNull, sql } from 'drizzle-orm'
+import { and, asc, eq, isNotNull, notExists, sql } from 'drizzle-orm'
+import { alias } from 'drizzle-orm/pg-core'
 
 import { isContactAddress, normalizeDisplayName } from '@/lib/contactFields'
 import { getDb } from '@/lib/db'
 import { treasuries, treasuryContacts } from '@/lib/db/schema'
+import { MAX_GUARDIANS } from '@/lib/guardians'
 import type {
   ContactInput,
   ContactRole,
+  ContactWriteOutcome,
   TreasuryContact,
 } from '@/lib/treasuryRegistry/types'
+
+/** The most rows `listContacts` returns, whatever the table holds. */
+export const MAX_LISTED_CONTACTS = 50
+
+const INVALID_ADDRESS =
+  'Address must be a Stellar account (G...) or contract (C...) id.'
 
 /**
  * Off-chain details of a treasury: its display name and the names attached
@@ -64,12 +73,20 @@ export async function getTreasuryNamesByOwner(
  * Validation runs before any write, so one bad
  * entry stores none of the batch. An unknown role is left to the table's
  * CHECK, which holds for every client, not just this one.
+ *
+ * A treasury keeps at most `MAX_GUARDIANS` guardian contacts. A batch that
+ * would leave more stores nothing, its other roles included, and resolves to
+ * `guardian-limit`. The count and the insert are one statement because the
+ * Neon HTTP driver has no transaction to put them in. Two writes that start
+ * at the same instant each count the rows the other has not committed yet,
+ * so together they can pass the limit once; every later write is then
+ * refused, so the rows cannot keep growing.
  */
 export async function upsertContacts(
   smartAccountId: string,
   contacts: ContactInput[]
-): Promise<void> {
-  if (contacts.length === 0) return
+): Promise<ContactWriteOutcome> {
+  if (contacts.length === 0) return 'stored'
   // One statement cannot touch the same key twice, so a repeated
   // (address, role) collapses to its last entry before the insert.
   const byKey = new Map<string, ContactInput>()
@@ -78,9 +95,7 @@ export async function upsertContacts(
   }
   const values = [...byKey.values()].map((contact) => {
     if (!isContactAddress(contact.address)) {
-      throw new Error(
-        'Address must be a Stellar account (G...) or contract (C...) id.'
-      )
+      throw new Error(INVALID_ADDRESS)
     }
     return {
       smartAccountId,
@@ -89,9 +104,17 @@ export async function upsertContacts(
       name: normalizeDisplayName(contact.name),
     }
   })
-  await getDb()
-    .insert(treasuryContacts)
-    .values(values)
+  const guardianAddresses = values
+    .filter((value) => value.role === 'guardian')
+    .map((value) => value.address)
+  const insert = getDb().insert(treasuryContacts)
+  const written = await (
+    guardianAddresses.length === 0
+      ? insert.values(values)
+      : insert.select(
+          withinGuardianLimit(smartAccountId, values, guardianAddresses)
+        )
+  )
     .onConflictDoUpdate({
       target: [
         treasuryContacts.smartAccountId,
@@ -100,6 +123,85 @@ export async function upsertContacts(
       ],
       set: { name: sql`excluded.name`, updatedAt: sql`now()` },
     })
+    .returning({ address: treasuryContacts.address })
+  return written.length === 0 ? 'guardian-limit' : 'stored'
+}
+
+/**
+ * The batch as a SELECT that yields every row, or none when the guardians
+ * already stored under other addresses plus the batch's own would pass
+ * `MAX_GUARDIANS`. The six columns are the table's, in its order: that is
+ * what `insert().select()` requires of a raw query.
+ */
+function withinGuardianLimit(
+  smartAccountId: string,
+  values: Array<typeof treasuryContacts.$inferInsert>,
+  guardianAddresses: string[]
+) {
+  const rows = sql.join(
+    values.map(
+      (value) =>
+        sql`(${value.smartAccountId}, ${value.address}, ${value.role}, ${value.name})`
+    ),
+    sql`, `
+  )
+  const batchAddresses = sql.join(
+    guardianAddresses.map((address) => sql`${address}`),
+    sql`, `
+  )
+  return sql`
+    select batch.smart_account_id, batch.address, batch.role, batch.name, now(), now()
+    from (values ${rows}) as batch (smart_account_id, address, role, name)
+    where (
+      select count(*) from ${treasuryContacts}
+      where ${treasuryContacts.smartAccountId} = ${smartAccountId}
+        and ${treasuryContacts.role} = 'guardian'
+        and ${treasuryContacts.address} not in (${batchAddresses})
+    ) + ${guardianAddresses.length}::int <= ${MAX_GUARDIANS}::int`
+}
+
+/**
+ * Moves a guardian contact to another address and name in one statement, so
+ * a replacement never holds one row more than the limit and never drops the
+ * old name without storing the new one. Resolves to whether a row changed:
+ * false when the old address is not a stored guardian, or when the new one
+ * already is.
+ */
+export async function replaceGuardianContact(
+  smartAccountId: string,
+  oldAddress: string,
+  replacement: { address: string; name: string }
+): Promise<boolean> {
+  if (!isContactAddress(replacement.address)) {
+    throw new Error(INVALID_ADDRESS)
+  }
+  const name = normalizeDisplayName(replacement.name)
+  const taken = alias(treasuryContacts, 'taken')
+  const db = getDb()
+  const updated = await db
+    .update(treasuryContacts)
+    .set({ address: replacement.address, name, updatedAt: sql`now()` })
+    .where(
+      and(
+        eq(treasuryContacts.smartAccountId, smartAccountId),
+        eq(treasuryContacts.address, oldAddress),
+        eq(treasuryContacts.role, 'guardian'),
+        notExists(
+          db
+            .select({ address: taken.address })
+            .from(taken)
+            .where(
+              and(
+                eq(taken.smartAccountId, smartAccountId),
+                eq(taken.address, replacement.address),
+                eq(taken.role, 'guardian')
+              )
+            )
+        )
+      )
+    )
+    .returning({ address: treasuryContacts.address })
+  return updated.length > 0
 }
 
 /** Resolves to whether a contact was actually removed. */
@@ -122,7 +224,8 @@ export async function deleteContact(
 }
 
 /** Ordered by creation, then by address: rows written by one batch share a
- * timestamp, so the address is what makes their order deterministic. */
+ * timestamp, so the address is what makes their order deterministic. Never
+ * more than `MAX_LISTED_CONTACTS` rows, the oldest first. */
 export async function listContacts(
   smartAccountId: string,
   role?: ContactRole
@@ -143,5 +246,6 @@ export async function listContacts(
         : eq(treasuryContacts.smartAccountId, smartAccountId)
     )
     .orderBy(asc(treasuryContacts.createdAt), asc(treasuryContacts.address))
+    .limit(MAX_LISTED_CONTACTS)
   return rows
 }

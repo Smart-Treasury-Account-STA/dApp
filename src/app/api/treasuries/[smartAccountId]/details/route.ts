@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 
 import { authorizeDetails } from '@/lib/auth/treasuryDetailsAccess'
 import { isContactAddress, normalizeDisplayName } from '@/lib/contactFields'
+import { MAX_GUARDIANS } from '@/lib/guardians'
 import {
   getTreasuryName,
   listContacts,
@@ -12,8 +13,6 @@ import type { ContactInput } from '@/lib/treasuryRegistry/types'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
-
-const MAX_GUARDIANS = 3
 
 type Params = { params: Promise<{ smartAccountId: string }> }
 
@@ -43,7 +42,9 @@ export async function GET(request: Request, { params }: Params) {
 
 /**
  * Sets the name and/or upserts guardian names. Owner only. Removing a
- * contact is the separate DELETE route; this never deletes.
+ * contact is the separate DELETE route; this never deletes. Guardians that
+ * would leave the treasury with more than `MAX_GUARDIANS` stored names are
+ * refused, and the name is then left as it was.
  */
 export async function PUT(request: Request, { params }: Params) {
   const { smartAccountId } = await params
@@ -107,10 +108,15 @@ export async function PUT(request: Request, { params }: Params) {
   }
 
   try {
+    // The guardians first: they are the write that can be refused, and a
+    // refusal must not leave the name changed.
+    const outcome = await upsertContacts(smartAccountId, contacts)
+    if (outcome === 'guardian-limit') {
+      return badRequest(`At most ${MAX_GUARDIANS} guardians.`)
+    }
     if (treasuryName !== undefined) {
       await setTreasuryName(smartAccountId, treasuryName)
     }
-    await upsertContacts(smartAccountId, contacts)
   } catch (error) {
     // Everything was validated above, so a throw here is the server's fault.
     console.error('Could not save the treasury details.', error)

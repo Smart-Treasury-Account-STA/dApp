@@ -58,6 +58,7 @@ beforeEach(() => {
   loadTreasurySigners.mockResolvedValue(new Set([SIGNER]))
   details.getTreasuryName.mockResolvedValue('Ops')
   details.listContacts.mockResolvedValue(contacts)
+  details.upsertContacts.mockResolvedValue('stored')
 })
 
 describe('GET /details', () => {
@@ -150,6 +151,17 @@ describe('PUT /details', () => {
       guardians: [{ address: GUARDIAN, name: 'Ana' }],
     })
     expect(response.status).toBe(200)
+    expect(details.setTreasuryName).not.toHaveBeenCalled()
+  })
+
+  it('is 400 when the store refuses the guardians, leaving the name alone', async () => {
+    details.upsertContacts.mockResolvedValue('guardian-limit')
+    const response = await put({
+      name: 'Ops',
+      guardians: [{ address: GUARDIAN, name: 'Ana' }],
+    })
+    expect(response.status).toBe(400)
+    expect(await response.json()).toEqual({ error: 'At most 3 guardians.' })
     expect(details.setTreasuryName).not.toHaveBeenCalled()
   })
 

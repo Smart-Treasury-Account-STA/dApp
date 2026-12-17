@@ -1,6 +1,12 @@
 import type { TreasuryContact } from './treasuryRegistry/types'
 
 /**
+ * The most guardians a treasury is set up with: the wizard offers no more,
+ * and the details store keeps no more guardian names than this.
+ */
+export const MAX_GUARDIANS = 3
+
+/**
  * The guardian threshold the wizard proposes for `count` guardians: all of
  * them up to two (1 of 1, 2 of 2), and two of three for three. Zero gives 1,
  * the lowest the recovery manager accepts. Larger counts need every guardian.

@@ -7,6 +7,7 @@ import {
   fetchTreasury,
   fetchTreasuryDetails,
   registerTreasury,
+  replaceGuardianContact,
   saveTreasuryDetails,
 } from '@/features/treasury/treasuryRegistryClient'
 import type { CreateTreasuryInput } from '@/lib/treasuryRegistry/types'
@@ -148,6 +149,31 @@ describe('treasury details client', () => {
   it("deleteGuardianContact throws the server's error", async () => {
     respond(401, { error: 'Sign in with your wallet first.' })
     await expect(deleteGuardianContact(ID, GUARDIAN)).rejects.toThrow(/Sign in/)
+  })
+
+  it('replaceGuardianContact PATCHes the old contact with the new address and name', async () => {
+    respond(200, { ok: true })
+
+    await replaceGuardianContact(ID, GUARDIAN, { address: ID, name: 'Dan' })
+
+    const [url, init] = fetchMock.mock.calls[0]
+    expect(String(url)).toContain(
+      `/api/treasuries/${ID}/contacts?address=${GUARDIAN}&role=guardian`
+    )
+    expect(init).toMatchObject({
+      method: 'PATCH',
+      credentials: 'same-origin',
+      body: JSON.stringify({ address: ID, name: 'Dan' }),
+    })
+  })
+
+  it("replaceGuardianContact throws the server's error", async () => {
+    respond(409, {
+      error: 'The guardian names changed. Reload and try again.',
+    })
+    await expect(
+      replaceGuardianContact(ID, GUARDIAN, { address: ID, name: 'Dan' })
+    ).rejects.toThrow('The guardian names changed. Reload and try again.')
   })
 
   it('fetchMyTreasuryNames returns the names map', async () => {

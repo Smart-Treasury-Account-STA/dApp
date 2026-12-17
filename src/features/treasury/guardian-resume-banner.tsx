@@ -31,7 +31,7 @@ import {
 import { useTreasuryContext } from '@/features/treasury/treasury-context'
 import {
   deleteGuardianContact,
-  saveTreasuryDetails,
+  replaceGuardianContact,
 } from '@/features/treasury/treasuryRegistryClient'
 import { useSessionFor } from '@/features/treasury/use-treasury-names'
 import { walletApprovalsLabel } from '@/lib/display'
@@ -217,10 +217,13 @@ export function GuardianResumeBanner() {
         setWorking(false)
         return
       }
-      await saveTreasuryDetails(record.smartAccountId, {
-        guardians: [result.value],
-      })
-      await deleteGuardianContact(record.smartAccountId, oldAddress)
+      // One write on the server: the stored names stay within the limit,
+      // and a failure keeps the old one.
+      await replaceGuardianContact(
+        record.smartAccountId,
+        oldAddress,
+        result.value
+      )
     } catch (error) {
       toast.error(errorMessage(error, 'Could not replace the guardian.'))
       void queryClient.invalidateQueries({ queryKey: ['names'] })

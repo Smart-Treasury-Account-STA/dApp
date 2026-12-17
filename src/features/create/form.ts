@@ -1,6 +1,7 @@
 import * as z from 'zod'
 
 import { DISPLAY_NAME_MAX, isContactAddress } from '@/lib/contactFields'
+import { MAX_GUARDIANS } from '@/lib/guardians'
 
 /**
  * Form model of the create-treasury wizard (react-hook-form + zodResolver).
@@ -8,9 +9,6 @@ import { DISPLAY_NAME_MAX, isContactAddress } from '@/lib/contactFields'
  * `@/lib/contactFields`, so the browser and the details API apply the same
  * rules.
  */
-
-/** At most this many guardians can be named while creating a treasury. */
-export const MAX_GUARDIANS = 3
 
 const NAME_MESSAGE = `Name must be 1 to ${DISPLAY_NAME_MAX} characters.`
 

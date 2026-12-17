@@ -6,9 +6,9 @@ import { type UseFormReturn, useFieldArray } from 'react-hook-form'
 import { Button } from '@/components/ui/button'
 import { Field, FieldError, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
-import { guardianThreshold } from '@/lib/guardians'
+import { MAX_GUARDIANS, guardianThreshold } from '@/lib/guardians'
 
-import { type CreateTreasuryForm, MAX_GUARDIANS } from './form'
+import type { CreateTreasuryForm } from './form'
 
 const ADD_LABELS = [
   'Add a guardian',

@@ -136,6 +136,30 @@ export async function deleteGuardianContact(
   return ((await response.json()) as { deleted: boolean }).deleted
 }
 
+/** Moves a guardian's name to another address, in one write on the server. */
+export async function replaceGuardianContact(
+  smartAccountId: string,
+  oldAddress: string,
+  replacement: { address: string; name: string }
+) {
+  const response = await fetch(
+    apiUrl(
+      `/api/treasuries/${encodeURIComponent(smartAccountId)}/contacts?address=${encodeURIComponent(oldAddress)}&role=guardian`
+    ),
+    {
+      method: 'PATCH',
+      credentials: 'same-origin',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(replacement),
+    }
+  )
+  if (!response.ok) {
+    throw new Error(
+      await errorText(response, 'Could not replace the guardian.')
+    )
+  }
+}
+
 /** Names of the signed-in wallet's treasuries, by smart account id. */
 export async function fetchMyTreasuryNames() {
   const response = await fetch(apiUrl('/api/treasuries/names'), {

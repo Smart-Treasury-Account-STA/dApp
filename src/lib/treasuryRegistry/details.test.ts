@@ -13,10 +13,12 @@ import type { Database } from '@/lib/db'
 import { treasuries, treasuryContacts } from '@/lib/db/schema'
 import { createTestDatabase } from '@/lib/db/testing'
 import {
+  MAX_LISTED_CONTACTS,
   deleteContact,
   getTreasuryName,
   getTreasuryNamesByOwner,
   listContacts,
+  replaceGuardianContact,
   setTreasuryName,
   upsertContacts,
 } from '@/lib/treasuryRegistry/details'
@@ -38,6 +40,9 @@ const SMART2 = 'CB4KZJ3I4XANE6GWPAMXCNXQ34PTQWPXVKFBBMLNKV25GAOXQC7RQUMS'
 const OWNER = 'GCWFJKLE45TMVZS42TMIYKAORKGBWE74753YPOSCC5ESJR2G2UMBXBDB'
 const G1 = 'GDU3LDGZOCJIB6MIKQWK5AICFFEWVC2FJ2BDEVXG37XXSKWIZ7OXVCAS'
 const G2 = 'GDXVIRLSBDKT7EZM2RM3FH26W3TPF77IJ7GZBA5IOA6ZJBTW26NNO3AV'
+const G3 = 'GDQP2KPQGKIHYJGXNUIYOMHARUARCA7DJT5FO2FFOOKY3B2WSQHG4W37'
+const G4 = 'GB2KHXT4JHCUZW5I3ILKEJMIAHPIKT5AKNSUCWUILNMQHIXRAOL5EQ4T'
+const G5 = 'GCCPEHVEREZWAZ4W63HZLBLAO2IKNLDXX5NZNYXIWH4ZNBY7KZOULIN6'
 
 function input(
   overrides: Partial<CreateTreasuryInput> = {}
@@ -192,5 +197,185 @@ describe('contacts', () => {
     await upsertContacts(SMART, guardians)
     await harness.db.delete(treasuries)
     expect(await listContacts(SMART)).toEqual([])
+  })
+})
+
+describe('guardian limit', () => {
+  const guardian = (address: string, name: string) => ({
+    address,
+    role: 'guardian' as const,
+    name,
+  })
+  const three = [
+    guardian(G1, 'Alice'),
+    guardian(G2, 'Bob'),
+    guardian(G3, 'Carol'),
+  ]
+  const stored = async (smartAccountId = SMART) =>
+    (await listContacts(smartAccountId, 'guardian')).sort((a, b) =>
+      a.address.localeCompare(b.address)
+    )
+  const sorted = (contacts: typeof three) =>
+    [...contacts].sort((a, b) => a.address.localeCompare(b.address))
+
+  it('stores a third guardian when two are stored', async () => {
+    await upsertContacts(SMART, three.slice(0, 2))
+    expect(await upsertContacts(SMART, [three[2]])).toBe('stored')
+    expect(await stored()).toEqual(sorted(three))
+  })
+
+  it('refuses a fourth guardian and writes nothing', async () => {
+    await upsertContacts(SMART, three)
+    expect(await upsertContacts(SMART, [guardian(G4, 'Dan')])).toBe(
+      'guardian-limit'
+    )
+    expect(await stored()).toEqual(sorted(three))
+  })
+
+  it('refuses a batch that passes the limit, storing none of it', async () => {
+    await upsertContacts(SMART, three.slice(0, 2))
+    expect(
+      await upsertContacts(SMART, [
+        guardian(G1, 'Renamed'),
+        guardian(G3, 'Carol'),
+        guardian(G4, 'Dan'),
+      ])
+    ).toBe('guardian-limit')
+    expect(await stored()).toEqual(sorted(three.slice(0, 2)))
+  })
+
+  it('renames a stored guardian at the limit', async () => {
+    await upsertContacts(SMART, three)
+    expect(await upsertContacts(SMART, [guardian(G2, 'Robert')])).toBe('stored')
+    expect(await stored()).toEqual(
+      sorted([three[0], guardian(G2, 'Robert'), three[2]])
+    )
+  })
+
+  it('counts an address repeated in the batch once', async () => {
+    await upsertContacts(SMART, three.slice(0, 2))
+    expect(
+      await upsertContacts(SMART, [guardian(G3, 'First'), guardian(G3, 'Last')])
+    ).toBe('stored')
+    expect(await stored()).toEqual(
+      sorted([three[0], three[1], guardian(G3, 'Last')])
+    )
+  })
+
+  it('leaves the other roles out of the count', async () => {
+    await upsertContacts(SMART, [
+      { address: G1, role: 'signer', name: 'S1' },
+      { address: G2, role: 'signer', name: 'S2' },
+      { address: G3, role: 'signer', name: 'S3' },
+    ])
+    expect(await upsertContacts(SMART, three)).toBe('stored')
+    expect(await stored()).toEqual(sorted(three))
+  })
+
+  it('stores none of a mixed batch whose guardians pass the limit', async () => {
+    await upsertContacts(SMART, three)
+    expect(
+      await upsertContacts(SMART, [
+        { address: G5, role: 'signer', name: 'Signer' },
+        guardian(G4, 'Dan'),
+      ])
+    ).toBe('guardian-limit')
+    expect(await listContacts(SMART, 'signer')).toEqual([])
+  })
+
+  it('still stores other roles when the guardians are at the limit', async () => {
+    await upsertContacts(SMART, three)
+    expect(
+      await upsertContacts(SMART, [
+        { address: G5, role: 'signer', name: 'Signer' },
+      ])
+    ).toBe('stored')
+    expect(await listContacts(SMART, 'signer')).toHaveLength(1)
+  })
+
+  it('counts each treasury on its own', async () => {
+    await createTreasury(input({ smartAccountId: SMART2 }))
+    await upsertContacts(SMART2, three)
+    expect(await upsertContacts(SMART, three)).toBe('stored')
+    expect(await stored()).toEqual(sorted(three))
+  })
+})
+
+describe('replaceGuardianContact', () => {
+  const guardians = [
+    { address: G1, role: 'guardian' as const, name: 'Alice' },
+    { address: G2, role: 'guardian' as const, name: 'Bob' },
+    { address: G3, role: 'guardian' as const, name: 'Carol' },
+  ]
+  const addresses = async () =>
+    (await listContacts(SMART, 'guardian')).map((c) => c.address).sort()
+
+  beforeEach(async () => {
+    await upsertContacts(SMART, guardians)
+  })
+
+  it('swaps the address and name of a stored guardian at the limit', async () => {
+    expect(
+      await replaceGuardianContact(SMART, G2, { address: G4, name: ' Dan ' })
+    ).toBe(true)
+    expect(await listContacts(SMART, 'guardian')).toEqual(
+      expect.arrayContaining([
+        guardians[0],
+        guardians[2],
+        { address: G4, role: 'guardian', name: 'Dan' },
+      ])
+    )
+    expect(await addresses()).toEqual([G1, G3, G4].sort())
+  })
+
+  it('changes nothing when the old address is not stored', async () => {
+    expect(
+      await replaceGuardianContact(SMART, G5, { address: G4, name: 'Dan' })
+    ).toBe(false)
+    expect(await addresses()).toEqual([G1, G2, G3].sort())
+  })
+
+  it('changes nothing when the new address is already a guardian', async () => {
+    expect(
+      await replaceGuardianContact(SMART, G2, { address: G3, name: 'Dan' })
+    ).toBe(false)
+    expect(await listContacts(SMART, 'guardian')).toEqual(
+      expect.arrayContaining(guardians)
+    )
+  })
+
+  it('rejects an invalid new address before writing', async () => {
+    await expect(
+      replaceGuardianContact(SMART, G2, {
+        address: G4.toLowerCase(),
+        name: 'Dan',
+      })
+    ).rejects.toThrow(
+      'Address must be a Stellar account (G...) or contract (C...) id.'
+    )
+    expect(await addresses()).toEqual([G1, G2, G3].sort())
+  })
+
+  it('leaves a signer contact with the same address alone', async () => {
+    await upsertContacts(SMART, [{ address: G2, role: 'signer', name: 'S' }])
+    await replaceGuardianContact(SMART, G2, { address: G4, name: 'Dan' })
+    expect(await listContacts(SMART, 'signer')).toEqual([
+      { address: G2, role: 'signer', name: 'S' },
+    ])
+  })
+})
+
+describe('listContacts bound', () => {
+  it('returns at most MAX_LISTED_CONTACTS rows', async () => {
+    // Written straight to the table: the store itself refuses to go this far.
+    await harness.db.insert(treasuryContacts).values(
+      Array.from({ length: MAX_LISTED_CONTACTS + 1 }, (_, i) => ({
+        smartAccountId: SMART,
+        address: `G${String(i).padStart(3, '0')}`,
+        role: 'guardian' as const,
+        name: `Guardian ${i}`,
+      }))
+    )
+    expect(await listContacts(SMART)).toHaveLength(MAX_LISTED_CONTACTS)
   })
 })

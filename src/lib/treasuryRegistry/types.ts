@@ -25,6 +25,9 @@ export type TreasuryContact = {
 
 export type ContactInput = TreasuryContact
 
+/** What a contact write did: `guardian-limit` means it stored nothing. */
+export type ContactWriteOutcome = 'stored' | 'guardian-limit'
+
 export type CreateTreasuryInput = {
   smartAccountId: string
   policyEngineId: string
