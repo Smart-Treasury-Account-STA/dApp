@@ -73,7 +73,7 @@ import {
   ScheduledIntentExistsError,
   approveAndSubmitCancelSchedule,
   approveAndSubmitSchedule,
-  getLatestLedger,
+  loadLedgerClock,
   simulateSchedule,
 } from '@/lib/stellarClient'
 import { signMessage } from '@/lib/wallet'
@@ -401,10 +401,7 @@ export function ScheduleSection({
    */
   async function withFreshClock(apply: (clock: LedgerClock) => void) {
     try {
-      const clock: LedgerClock = {
-        referenceLedger: await getLatestLedger(),
-        referenceCloseTime: Math.floor(Date.now() / 1000),
-      }
+      const clock = await loadLedgerClock()
       setWindowClock(clock)
       apply(clock)
     } catch (error) {

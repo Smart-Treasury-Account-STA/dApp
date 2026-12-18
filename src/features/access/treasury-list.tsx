@@ -1,11 +1,14 @@
 'use client'
 
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 
 import Link from 'next/link'
 
+import { useQueries } from '@tanstack/react-query'
 import {
+  ArrowDownWideNarrow,
   CalendarDays,
+  ChevronDown,
   ChevronRight,
   Plus,
   Shield,
@@ -15,6 +18,7 @@ import {
 } from 'lucide-react'
 
 import { AccessHeader } from '@/components/shell/access-header'
+import { Menu, MenuRadioItem } from '@/components/shell/menu'
 import { PageHeading } from '@/components/shell/page-heading'
 import { RoleBadge } from '@/components/shell/role-badge'
 import { ShowNamesButton } from '@/components/shell/show-names-button'
@@ -25,11 +29,25 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { WalletNetworkBanner } from '@/components/wallet-network-banner'
 import { STELLAR_CONFIG } from '@/config'
+import {
+  cardFooterLine,
+  footerPayment,
+  nextPaymentJob,
+} from '@/features/access/card-footer'
+import {
+  sortBalance,
+  sortByTokenBalance,
+} from '@/features/access/treasury-sort'
 import { balanceView } from '@/features/overview/overview-state'
 import {
+  assetDecimalsQuery,
+  assetHoldingQuery,
   useAssetDecimals,
   useAssetHolding,
+  useLedgerClock,
   useMyTreasuries,
+  useRelayerJobs,
+  useScheduledIntent,
   useTreasurySnapshot,
 } from '@/features/treasury/queries'
 import { useMyTreasuryNames } from '@/features/treasury/use-treasury-names'
@@ -47,6 +65,8 @@ import { cn } from '@/lib/utils'
 import { useWallet } from '@/providers/wallet-provider'
 
 const createButtonClass = 'h-11 rounded-[10px] px-[18px]'
+
+const EMPTY_TREASURIES: readonly TreasuryRecord[] = []
 
 function CardBalance({
   contracts,
@@ -79,15 +99,76 @@ function CardBalance({
   )
 }
 
+/**
+ * The line at the foot of a card, as `TreasuriesBis.dc.html`: Frozen,
+ * Paused, the next payment or "No payments scheduled" (`cardFooterLine`).
+ *
+ * The next payment is the relayer's next job for the treasury (the public
+ * jobs route, one cache entry with the Schedule and Relayer panels), its
+ * date an estimate from the shared ledger clock, its amount the intent's
+ * own. The line's height is kept while it is empty, so a card does not grow
+ * when its reads land.
+ */
+function CardFooter({
+  contracts,
+  now,
+  source,
+  status,
+}: {
+  contracts: ContractSet
+  now: Date
+  source: string
+  status: ReturnType<typeof useTreasurySnapshot>
+}) {
+  const tokens = supportedTokens()
+  const jobsQuery = useRelayerJobs(contracts.smartAccount)
+  const nextJob = jobsQuery.data ? nextPaymentJob(jobsQuery.data) : null
+  const intentQuery = useScheduledIntent(
+    source,
+    contracts,
+    nextJob?.intentId ?? null
+  )
+  // The balances above already read each token's decimals: same cache.
+  const decimals = useQueries({
+    queries: tokens.map((token) => assetDecimalsQuery(token.contractId)),
+    combine: (results) =>
+      Object.fromEntries(
+        results.map(({ data, status }, i) => [
+          tokens[i].contractId,
+          { data, status },
+        ])
+      ),
+  })
+  const clockQuery = useLedgerClock()
+
+  const line = cardFooterLine({
+    status: { status: status.status, data: status.data?.status },
+    jobs: jobsQuery,
+    clock: clockQuery,
+    payment: footerPayment(intentQuery, tokens, decimals),
+    now,
+  })
+  return (
+    <span
+      className="text-muted-foreground mt-auto min-h-5 truncate text-[13px] leading-5 tabular-nums"
+      title={line ?? undefined}
+    >
+      {line}
+    </span>
+  )
+}
+
 /** One treasury, as a `Treasuries.dc.html` card. The name is the title once
  * the session shows it, else the short address. Listed because the registry
  * has the connected wallet as its owner. */
 function TreasuryCard({
   name,
+  now,
   record,
   source,
 }: {
   name: string | undefined
+  now: Date
   record: TreasuryRecord
   source: string
 }) {
@@ -139,8 +220,115 @@ function TreasuryCard({
           <Badge variant="neutral">Status unknown</Badge>
         ) : null}
       </div>
+      <CardFooter
+        contracts={contracts}
+        now={now}
+        source={source}
+        status={snapshotQuery}
+      />
     </Link>
   )
+}
+
+/**
+ * The Sort menu of `TreasuriesBis.dc.html`: one token to order the cards by,
+ * balance high to low. Choosing the token already chosen clears the sort:
+ * not in the mockup, added as the only way back to the registry order.
+ */
+function SortMenu({
+  onChange,
+  sortToken,
+  tokens,
+}: {
+  onChange: (token: Token | null) => void
+  sortToken: Token | null
+  tokens: readonly Token[]
+}) {
+  return (
+    <Menu
+      align="right"
+      panelClassName="w-60"
+      trigger={({ ariaProps, open, toggle }) => (
+        <button
+          {...ariaProps}
+          className={cn(
+            'bg-card text-foreground flex h-11 cursor-pointer items-center gap-2 rounded-[10px] border px-3.5 text-sm font-medium',
+            open ? 'border-primary' : 'border-border-strong'
+          )}
+          onClick={toggle}
+          type="button"
+        >
+          <ArrowDownWideNarrow
+            aria-hidden
+            className="text-muted-foreground"
+            size={16}
+            strokeWidth={1.9}
+          />
+          {sortToken ? `Sort by ${sortToken.symbol}` : 'Sort'}
+          <ChevronDown
+            aria-hidden
+            className="text-muted-foreground"
+            size={14}
+          />
+        </button>
+      )}
+    >
+      {(close) => (
+        <>
+          <span className="text-muted-foreground px-2.5 pt-1.5 pb-1 text-[11px] font-semibold tracking-wider uppercase">
+            Balance, high to low
+          </span>
+          {tokens.map((token) => {
+            const checked = token.contractId === sortToken?.contractId
+            return (
+              <MenuRadioItem
+                checked={checked}
+                key={token.contractId}
+                onSelect={() => {
+                  close()
+                  onChange(checked ? null : token)
+                }}
+              >
+                <TokenMark size={20} symbol={token.symbol} />
+                {token.symbol}
+              </MenuRadioItem>
+            )
+          })}
+        </>
+      )}
+    </Menu>
+  )
+}
+
+/**
+ * The treasuries in the order the Sort menu asks for. The balances are the
+ * cards' own reads (same query keys, one cache entry each), and only the
+ * chosen token's are subscribed to.
+ */
+function useSortedTreasuries(
+  source: string | null,
+  treasuries: readonly TreasuryRecord[],
+  sortToken: Token | null
+): TreasuryRecord[] {
+  const balances = useQueries({
+    queries: sortToken
+      ? treasuries.map((treasury) =>
+          assetHoldingQuery(
+            source,
+            toContractSet(treasury, STELLAR_CONFIG.contracts.defaultAsset),
+            sortToken.contractId
+          )
+        )
+      : [],
+    combine: (results) =>
+      Object.fromEntries(
+        results.map((result, i) => [
+          treasuries[i].smartAccountId,
+          sortBalance(result),
+        ])
+      ),
+  })
+  return sortByTokenBalance(treasuries, sortToken ? balances : null)
 }
 
 const EMPTY_FEATURES = [
@@ -182,8 +370,20 @@ export function TreasuryList() {
     </Button>
   )
 
-  const treasuries = treasuriesQuery.data ?? []
+  // Read once per visit: the footers only compare its year.
+  const [now] = useState(() => new Date())
+  const tokens = supportedTokens()
+  const [sortContractId, setSortContractId] = useState<string | null>(null)
+  const sortToken =
+    tokens.find((token) => token.contractId === sortContractId) ?? null
+
+  const treasuries = treasuriesQuery.data ?? EMPTY_TREASURIES
   const hasTreasuries = wallet.address !== null && treasuries.length > 0
+  const sortedTreasuries = useSortedTreasuries(
+    wallet.address,
+    treasuries,
+    sortToken
+  )
 
   return (
     <div className="bg-background text-foreground min-h-screen">
@@ -196,6 +396,15 @@ export function TreasuryList() {
             wallet.address ? (
               <>
                 <ShowNamesButton />
+                {hasTreasuries ? (
+                  <SortMenu
+                    onChange={(token) =>
+                      setSortContractId(token?.contractId ?? null)
+                    }
+                    sortToken={sortToken}
+                    tokens={tokens}
+                  />
+                ) : null}
                 {hasTreasuries ? createButton(createButtonClass) : null}
               </>
             ) : undefined
@@ -239,10 +448,11 @@ export function TreasuryList() {
           </p>
         ) : hasTreasuries ? (
           <div className="grid grid-cols-[repeat(auto-fit,minmax(min(340px,100%),1fr))] gap-5">
-            {treasuries.map((treasury) => (
+            {sortedTreasuries.map((treasury) => (
               <TreasuryCard
                 key={treasury.smartAccountId}
                 name={namesQuery.data?.[treasury.smartAccountId]}
+                now={now}
                 record={treasury}
                 source={wallet.address as string}
               />

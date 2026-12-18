@@ -5,6 +5,8 @@ import type { ReactNode } from 'react'
 
 import Link from 'next/link'
 
+import { Check } from 'lucide-react'
+
 import { cn } from '@/lib/utils'
 
 /**
@@ -94,6 +96,40 @@ export function MenuButton({
       type="button"
     >
       {children}
+    </button>
+  )
+}
+
+/** One choice among several: the chosen one is tinted and carries a check. */
+export function MenuRadioItem({
+  checked,
+  children,
+  onSelect,
+}: {
+  checked: boolean
+  children: ReactNode
+  onSelect: () => void
+}) {
+  return (
+    <button
+      aria-checked={checked}
+      className={cn(
+        itemClass,
+        checked && 'bg-primary-soft hover:bg-primary-soft'
+      )}
+      onClick={onSelect}
+      role="menuitemradio"
+      type="button"
+    >
+      {children}
+      {checked ? (
+        <Check
+          aria-hidden
+          className="text-info ml-auto shrink-0"
+          size={16}
+          strokeWidth={2.2}
+        />
+      ) : null}
     </button>
   )
 }

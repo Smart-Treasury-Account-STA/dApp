@@ -1117,6 +1117,22 @@ export async function getLatestLedger() {
   return result.sequence
 }
 
+/**
+ * The latest ledger, pinned to the moment it was read: the reference
+ * `@/lib/ledgerClock` projects from.
+ *
+ * The RPC's typed responses carry no close time, and the latest ledger
+ * closed within one close interval of now. The two are read together and
+ * must stay together: a ledger paired with a later `Date.now()` would make
+ * every projected time creep forward.
+ */
+export async function loadLedgerClock(): Promise<LedgerClock> {
+  return {
+    referenceLedger: await getLatestLedger(),
+    referenceCloseTime: Math.floor(Date.now() / 1000),
+  }
+}
+
 export async function checkNonce(
   sourceAddress: string,
   nonce: string,
@@ -1197,6 +1213,26 @@ function toScheduledIntentRecord(
     cancelled: Boolean(raw.cancelled),
     unreadable: false,
   }
+}
+
+/**
+ * One scheduled payment, as `get_intent` returns it now.
+ *
+ * Throws when the intent cannot be read (unlike the listing's rows, which
+ * stay as `unreadable`): a caller asking for one intent by id has nothing to
+ * list, and a failed read must not pass for an intent with no amount.
+ */
+export async function loadScheduledIntent(
+  sourceAddress: string,
+  intentId: string,
+  contracts: ContractSet = STELLAR_CONFIG.contracts
+): Promise<ScheduledIntentRecord> {
+  const intent = await readScheduledIntentOnChain(
+    toNetworkConfig(contracts),
+    sourceAddress,
+    intentIdBytes(intentId)
+  )
+  return toScheduledIntentRecord(intentId, intent)
 }
 
 /** The ledger a `getEvents` cursor has reached — its leading TOID's high 32

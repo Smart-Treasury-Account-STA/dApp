@@ -1,5 +1,5 @@
 import { xdr } from '@stellar/stellar-sdk'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 // stellarClient reads the deployment's configuration at module scope. The
 // helper under test never touches it, so a stand-in is enough to import the
@@ -15,18 +15,23 @@ vi.mock('@/config', () => ({
 }))
 
 const server = vi.hoisted(() => ({
+  getLatestLedger: vi.fn(),
   getLedgerEntries: vi.fn(),
   sendTransaction: vi.fn(),
 }))
+const readScheduledIntent = vi.hoisted(() => vi.fn())
 vi.mock('sta-sdk', async (importOriginal) => ({
   ...(await importOriginal<typeof import('sta-sdk')>()),
   serverFor: () => server,
+  readScheduledIntent,
 }))
 
 const {
   SubmissionRejectedError,
   describeSubmissionRejection,
   loadAssetRule,
+  loadLedgerClock,
+  loadScheduledIntent,
   submitSignedTransaction,
 } = await import('@/lib/stellarClient')
 const { assetRuleLedgerKey } = await import('@/lib/assetRule')
@@ -161,5 +166,80 @@ describe('submitSignedTransaction', () => {
 
     expect(failure).toBeInstanceOf(Error)
     expect(failure).not.toBeInstanceOf(SubmissionRejectedError)
+  })
+})
+
+describe('loadScheduledIntent', () => {
+  const SOURCE = 'GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN7'
+  const ASSET = 'CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC'
+  const INTENT_ID = 'ab'.repeat(32)
+
+  afterEach(() => {
+    readScheduledIntent.mockReset()
+  })
+
+  it('reads the intent by its 32-byte id and decodes it', async () => {
+    readScheduledIntent.mockResolvedValue({
+      asset: ASSET,
+      destination: SOURCE,
+      amount: 3_500_000_000n,
+      start_ledger: 100,
+      end_ledger: 200,
+      max_executions: 3,
+      execution_count: 1,
+      policy_version: 2,
+      cancelled: false,
+    })
+
+    await expect(loadScheduledIntent(SOURCE, INTENT_ID)).resolves.toEqual({
+      intentId: INTENT_ID,
+      asset: ASSET,
+      destination: SOURCE,
+      amount: 3_500_000_000n,
+      startLedger: 100,
+      endLedger: 200,
+      maxExecutions: 3,
+      executionCount: 1,
+      policyVersion: 2,
+      cancelled: false,
+      unreadable: false,
+    })
+    expect(readScheduledIntent).toHaveBeenCalledWith(
+      {},
+      SOURCE,
+      Buffer.from(INTENT_ID, 'hex')
+    )
+  })
+
+  it('throws when the intent cannot be read, never an empty record', async () => {
+    readScheduledIntent.mockRejectedValue(new Error('intent not found'))
+
+    await expect(loadScheduledIntent(SOURCE, INTENT_ID)).rejects.toThrow(
+      'intent not found'
+    )
+  })
+
+  it('refuses an id that is not 32 bytes, before any read', async () => {
+    await expect(loadScheduledIntent(SOURCE, 'abcd')).rejects.toThrow(
+      'Intent ID must be 32 bytes encoded as 64 hex characters.'
+    )
+    expect(readScheduledIntent).not.toHaveBeenCalled()
+  })
+})
+
+describe('loadLedgerClock', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('pins the latest ledger to the second it was read at', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-01T12:00:00.900Z'))
+    server.getLatestLedger.mockResolvedValue({ sequence: 1_234_567 })
+
+    await expect(loadLedgerClock()).resolves.toEqual({
+      referenceLedger: 1_234_567,
+      referenceCloseTime: Date.UTC(2026, 11, 1, 12) / 1000,
+    })
   })
 })

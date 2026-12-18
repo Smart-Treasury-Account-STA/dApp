@@ -24,9 +24,11 @@ import {
   loadAssetRule,
   loadAssetSymbol,
   loadContextRules,
+  loadLedgerClock,
   loadOperationAllowed,
   loadOwner,
   loadRecoveryState,
+  loadScheduledIntent,
   loadScheduledIntents,
   loadTreasurySnapshot,
 } from '@/lib/stellarClient'
@@ -54,6 +56,21 @@ export const treasuryKeys = {
     ['asset', 'symbol', assetContractId] as const,
   scheduledIntents: (address: string, intentRegistryId: string) =>
     ['treasury', 'scheduledIntents', address, intentRegistryId] as const,
+  scheduledIntent: (
+    address: string,
+    intentRegistryId: string,
+    intentId: string
+  ) =>
+    [
+      'treasury',
+      'scheduledIntent',
+      address,
+      intentRegistryId,
+      intentId,
+    ] as const,
+  // Outside the 'treasury' prefix: the network's ledger is no treasury's
+  // state, and no write changes it.
+  ledgerClock: () => ['ledger', 'clock'] as const,
   // Under 'treasury' (unlike the asset unit above): set_asset_rule changes
   // it, and the writes' blanket invalidation of ['treasury'] must refetch it.
   // No wallet in the key -- the read takes no source account.
@@ -219,6 +236,48 @@ export function useOperationAllowed(
     queryFn: () => loadOperationAllowed(policyEngineId, operation),
     enabled: policyEngineId !== '',
     staleTime: 30_000,
+  })
+}
+
+/**
+ * One scheduled payment by id, as `get_intent` returns it. Disabled until
+ * there is an id to read; a read that fails is an error, never an empty
+ * intent.
+ */
+export function useScheduledIntent(
+  address: string | null,
+  contracts: ContractSet,
+  intentId: string | null
+) {
+  return useQuery({
+    queryKey: treasuryKeys.scheduledIntent(
+      address ?? 'disconnected',
+      contracts.intentRegistry,
+      intentId ?? 'none'
+    ),
+    queryFn: () =>
+      loadScheduledIntent(address as string, intentId as string, contracts),
+    enabled: address !== null && intentId !== null,
+    staleTime: 15_000,
+    retry: 1,
+  })
+}
+
+/**
+ * The reference for turning a ledger into an estimated date where a day's
+ * precision is enough. One entry for the whole app, kept for five minutes:
+ * the ledger and the moment it was read are cached together, so an older
+ * entry projects the same dates as a fresh one.
+ *
+ * Not for a ledger that gets signed: those read a fresh one (see
+ * `withFreshClock` in the Schedule panel).
+ */
+export function useLedgerClock() {
+  return useQuery({
+    queryKey: treasuryKeys.ledgerClock(),
+    queryFn: loadLedgerClock,
+    staleTime: 5 * 60_000,
+    retry: 1,
   })
 }
 
