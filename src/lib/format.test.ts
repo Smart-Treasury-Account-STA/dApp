@@ -173,6 +173,20 @@ describe('explainContractError — emergency controls', () => {
   })
 })
 
+describe('explainContractError — recovery manager guardian changes', () => {
+  it.each([
+    [4002, 'A recovery needs at least 1 guardian approval.'],
+    [4003, 'This address is already a guardian.'],
+    [4004, 'This address is not a guardian.'],
+    [4016, 'No removal is scheduled for this guardian.'],
+    [4017, 'No change to the guardian approvals is proposed.'],
+    [4018, 'The delay of about 24 hours has not passed yet.'],
+    [4021, 'Recovery would need more guardians than this treasury would have.'],
+  ])('explains #%i', (code, message) => {
+    expect(explainContractError(`Error(Contract, #${code})`)).toBe(message)
+  })
+})
+
 describe('explainSmartAccountError', () => {
   it("resolves #3007 to smart_account's own DuplicateSigner meaning, not intent_registry's collision at the same code", () => {
     // intent_registry's IntentRegistryError also defines #3007 ("execution

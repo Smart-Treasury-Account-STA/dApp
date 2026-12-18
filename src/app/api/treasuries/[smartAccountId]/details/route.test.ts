@@ -155,7 +155,7 @@ describe('PUT /details', () => {
   })
 
   it('is 400 when the store refuses the guardians, leaving the name alone', async () => {
-    details.upsertContacts.mockResolvedValue('guardian-limit')
+    details.upsertContacts.mockResolvedValue('limit')
     const response = await put({
       name: 'Ops',
       guardians: [{ address: GUARDIAN, name: 'Ana' }],

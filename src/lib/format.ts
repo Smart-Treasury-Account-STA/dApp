@@ -161,6 +161,15 @@ export function explainContractError(message: string) {
     // for pausing an account that already is, is not mapped: not seen yet.
     1001: 'This treasury is not paused.',
     8011: 'Only the treasury owner can pause or resume this treasury.',
+    // recovery_manager's guardian and threshold changes (its 4000s are its
+    // own: no other contract here uses the range).
+    4002: 'A recovery needs at least 1 guardian approval.',
+    4003: 'This address is already a guardian.',
+    4004: 'This address is not a guardian.',
+    4016: 'No removal is scheduled for this guardian.',
+    4017: 'No change to the guardian approvals is proposed.',
+    4018: 'The delay of about 24 hours has not passed yet.',
+    4021: 'Recovery would need more guardians than this treasury would have.',
   }
   return errors[code] ?? `Contract rejected with code #${code}.`
 }

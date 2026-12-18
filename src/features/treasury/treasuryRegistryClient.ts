@@ -1,5 +1,6 @@
 import { apiUrl } from '@/lib/basePath'
 import type {
+  ContactRole,
   CreateTreasuryInput,
   TreasuryContact,
   TreasuryRecord,
@@ -119,14 +120,37 @@ export async function saveTreasuryDetails(
   }
 }
 
-/** Resolves to whether a name was actually removed. */
-export async function deleteGuardianContact(
+/**
+ * Names one address of the treasury for one role, or renames it. Changes
+ * nothing on chain.
+ */
+export async function saveContact(
   smartAccountId: string,
-  address: string
+  contact: TreasuryContact
+) {
+  const response = await fetch(
+    apiUrl(`/api/treasuries/${encodeURIComponent(smartAccountId)}/contacts`),
+    {
+      method: 'PUT',
+      credentials: 'same-origin',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(contact),
+    }
+  )
+  if (!response.ok) {
+    throw new Error(await errorText(response, 'Could not save the name.'))
+  }
+}
+
+/** Resolves to whether a name was actually removed. */
+export async function deleteContact(
+  smartAccountId: string,
+  address: string,
+  role: ContactRole
 ) {
   const response = await fetch(
     apiUrl(
-      `/api/treasuries/${encodeURIComponent(smartAccountId)}/contacts?address=${encodeURIComponent(address)}&role=guardian`
+      `/api/treasuries/${encodeURIComponent(smartAccountId)}/contacts?address=${encodeURIComponent(address)}&role=${role}`
     ),
     { method: 'DELETE', credentials: 'same-origin' }
   )
@@ -134,6 +158,11 @@ export async function deleteGuardianContact(
     throw new Error(await errorText(response, 'Could not remove the name.'))
   }
   return ((await response.json()) as { deleted: boolean }).deleted
+}
+
+/** Resolves to whether a name was actually removed. */
+export function deleteGuardianContact(smartAccountId: string, address: string) {
+  return deleteContact(smartAccountId, address, 'guardian')
 }
 
 /** Moves a guardian's name to another address, in one write on the server. */

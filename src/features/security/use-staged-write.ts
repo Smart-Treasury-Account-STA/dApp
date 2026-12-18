@@ -8,13 +8,13 @@ import { describeWriteError } from '@/features/security/security-state'
 import type { StagedWrite } from '@/features/treasury/components/write-confirm-dialog'
 import { showNoticeToast } from '@/features/treasury/notice-toast'
 import type { ContractSet } from '@/lib/env'
-import { describeReceipt } from '@/lib/receipt'
+import { describeReceipt, isConfirmed } from '@/lib/receipt'
 import type { ReceiptLabels } from '@/lib/receipt'
 import { simulateWriteOperation } from '@/lib/stellarClient'
 import type { WriteOperation } from '@/lib/treasuryWrites'
 import { executeWriteOperation, walletSigner } from '@/lib/writeAuth'
 import { collectWriteWarnings } from '@/lib/writeWarnings'
-import type { WalletState } from '@/types'
+import type { ContextRule, WalletState } from '@/types'
 
 export type StageRequest = {
   operation: WriteOperation
@@ -23,6 +23,21 @@ export type StageRequest = {
    * limit, the smart account's current owner for pause and freeze. */
   ownerAddress: string | null
   labels: Pick<ReceiptLabels, 'confirmedTitle' | 'submittedTitle'>
+  /**
+   * For a signer write: the rule it targets and every rule of the treasury,
+   * so the confirm step can say when the wallet cannot sign it alone or
+   * when the write leaves a rule needing every signer.
+   */
+  rules?: { target?: ContextRule; all: ContextRule[]; currentLedger?: number }
+  /** Words a refusal; defaults to the policy and recovery contracts' codes.
+   * A smart account write passes its own, whose codes mean other things. */
+  describeError?: (error: unknown) => string
+  /**
+   * Runs once the network has confirmed the write (status SUCCESS), and
+   * never on a rejected or still-unknown transaction: for what must follow
+   * only a write that happened, such as forgetting a removed member's name.
+   */
+  onConfirmed?: () => void
 }
 
 /**
@@ -40,15 +55,16 @@ export function useStagedWrite({
   contracts: ContractSet
   currentVersion: number
   wallet: WalletState
-  /** Runs after a confirmed write, once `['treasury']` is invalidated. */
+  /** Runs after a write was submitted, whatever its outcome, once
+   * `['treasury']` is invalidated. */
   onWritten?: () => void
 }) {
   const queryClient = useQueryClient()
   const [pending, setPending] = useState<StagedWrite | null>(null)
-  const [labels, setLabels] = useState<StageRequest['labels'] | null>(null)
+  const [request, setRequest] = useState<StageRequest | null>(null)
 
   const stageMutation = useMutation({
-    mutationFn: async ({ operation, ownerAddress }: StageRequest) => {
+    mutationFn: async ({ operation, ownerAddress, rules }: StageRequest) => {
       if (!wallet.address) throw new Error('Connect a wallet first.')
       await simulateWriteOperation(operation, wallet.address)
       return {
@@ -60,18 +76,25 @@ export function useStagedWrite({
           pinnedVersions: [],
           connectedAddress: wallet.address,
           ownerAddress,
+          ...(rules
+            ? {
+                targetRule: rules.target,
+                allRules: rules.all,
+                currentLedger: rules.currentLedger,
+              }
+            : {}),
         }),
       }
     },
-    onSuccess: (staged, request) => {
-      setLabels(request.labels)
+    onSuccess: (staged, staging) => {
+      setRequest(staging)
       setPending(staged)
     },
-    onError: (error) =>
+    onError: (error, staging) =>
       showNoticeToast({
         ok: false,
         title: 'Rejected before signing',
-        detail: describeWriteError(error),
+        detail: (staging.describeError ?? describeWriteError)(error),
       }),
   })
 
@@ -88,7 +111,7 @@ export function useStagedWrite({
       showNoticeToast(
         describeReceipt(
           receipt,
-          labels ?? {
+          request?.labels ?? {
             confirmedTitle: 'Change confirmed',
             submittedTitle: 'Change submitted',
           }
@@ -97,12 +120,13 @@ export function useStagedWrite({
       setPending(null)
       void queryClient.invalidateQueries({ queryKey: ['treasury'] })
       onWritten?.()
+      if (isConfirmed(receipt)) request?.onConfirmed?.()
     },
     onError: (error) => {
       showNoticeToast({
         ok: false,
         title: 'Change failed',
-        detail: describeWriteError(error),
+        detail: (request?.describeError ?? describeWriteError)(error),
       })
       setPending(null)
     },

@@ -63,10 +63,13 @@ import { decodeContextRule } from '@/lib/contextRules'
 import type { ContractSet } from '@/lib/env'
 import { errorMessage } from '@/lib/errorMessage'
 import { describeSimulationFailure } from '@/lib/format'
+import { guardianEntries, guardianLedgerKeys } from '@/lib/guardianLedger'
+import type { GuardianEntry } from '@/lib/guardianLedger'
 import type { LedgerClock } from '@/lib/ledgerClock'
 import { decodeOperationAllowed, operationLedgerKey } from '@/lib/operationRule'
 import type { PolicyOperation } from '@/lib/operationRule'
 import { classifyProbeFailure, isWholePaymentReason } from '@/lib/policyProbe'
+import { recipientLedgerKey, recipientsAllowed } from '@/lib/recipientRule'
 import { parseRecoveryInstance } from '@/lib/recoveryState'
 import type { RecoveryState } from '@/lib/recoveryState'
 import { collectIntentIds } from '@/lib/scheduledIntents'
@@ -831,6 +834,62 @@ export async function loadRecoveryState(
  * instance storage. Every field is nullable: a contract that isn't a
  * smart_account, or one whose storage layout changed, must surface as "not
  * found" rather than as a silent match. */
+/**
+ * What the ledger holds for each address in `guardians`: when it activates
+ * and whether its removal is scheduled (see `guardianLedger.ts`).
+ *
+ * `latestLedger` and `readAt` come back with the entries because every
+ * status the caller derives ("active", "removal ready", a date) is relative
+ * to the ledger this read saw, at the moment it saw it.
+ */
+export async function loadGuardianEntries(
+  recoveryManagerId: string,
+  guardians: readonly string[]
+): Promise<{
+  entries: Record<string, GuardianEntry>
+  latestLedger: number
+  /** Unix milliseconds. */
+  readAt: number
+}> {
+  if (guardians.length === 0) {
+    const latestLedger = await getLatestLedger()
+    return { entries: {}, latestLedger, readAt: Date.now() }
+  }
+  const response = await getServer().getLedgerEntries(
+    ...guardianLedgerKeys(recoveryManagerId, guardians)
+  )
+  return {
+    entries: guardianEntries(recoveryManagerId, guardians, response.entries),
+    latestLedger: response.latestLedger,
+    readAt: Date.now(),
+  }
+}
+
+/** The most keys one `getLedgerEntries` call accepts. */
+const MAX_LEDGER_KEYS = 200
+
+/**
+ * Whether the policy engine allows payments to each address in `recipients`
+ * (see `recipientRule.ts`). An address with no entry is not allowed.
+ */
+export async function loadRecipientsAllowed(
+  policyEngineId: string,
+  recipients: readonly string[]
+): Promise<Record<string, boolean>> {
+  const found: Awaited<
+    ReturnType<ReturnType<typeof getServer>['getLedgerEntries']>
+  >['entries'] = []
+  for (let start = 0; start < recipients.length; start += MAX_LEDGER_KEYS) {
+    const response = await getServer().getLedgerEntries(
+      ...recipients
+        .slice(start, start + MAX_LEDGER_KEYS)
+        .map((recipient) => recipientLedgerKey(policyEngineId, recipient))
+    )
+    found.push(...response.entries)
+  }
+  return recipientsAllowed(policyEngineId, recipients, found)
+}
+
 export type SmartAccountLinks = {
   owner: string | null
   policyEngine: string | null
@@ -914,32 +973,6 @@ export async function checkIsGuardian(
   contracts: ContractSet = STELLAR_CONFIG.contracts
 ) {
   return isGuardian(toNetworkConfig(contracts), sourceAddress, guardianAddress)
-}
-
-/**
- * Builds the probe function `policyProbe` consumes. Rejects with the raw host
- * error so `classifyProbeFailure` can read the contract code out of it.
- */
-export function simulatePolicyProbe(
-  sourceAddress: string,
-  contracts: ContractSet = STELLAR_CONFIG.contracts
-) {
-  const net = toNetworkConfig(contracts)
-  return async (input: {
-    asset: string
-    destination: string
-    operation: string
-    amount: string
-    expectedVersion: number
-  }) => {
-    await validatePolicy(net, sourceAddress, {
-      operation: input.operation,
-      asset: input.asset,
-      destination: input.destination,
-      amount: BigInt(input.amount),
-      expectedVersion: input.expectedVersion,
-    })
-  }
 }
 
 /**
@@ -1155,28 +1188,6 @@ export async function checkScheduledIntentExists(
     return true
   } catch {
     return false
-  }
-}
-
-/**
- * Reads the policy version an intent pinned at creation. Returns null when the
- * intent cannot be read, so a missing intent never silently reads as "safe".
- */
-export async function loadIntentPolicyVersion(
-  sourceAddress: string,
-  intentId: string,
-  contracts: ContractSet = STELLAR_CONFIG.contracts
-): Promise<number | null> {
-  try {
-    const intent = await readScheduledIntentOnChain(
-      toNetworkConfig(contracts),
-      sourceAddress,
-      intentIdBytes(intentId)
-    )
-    const version = getRecord(intent).policy_version
-    return typeof version === 'number' ? version : null
-  } catch {
-    return null
   }
 }
 

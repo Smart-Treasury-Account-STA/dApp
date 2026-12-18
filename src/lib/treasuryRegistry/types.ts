@@ -25,8 +25,11 @@ export type TreasuryContact = {
 
 export type ContactInput = TreasuryContact
 
-/** What a contact write did: `guardian-limit` means it stored nothing. */
-export type ContactWriteOutcome = 'stored' | 'guardian-limit'
+/**
+ * What a contact write did: `limit` means a role of the batch would pass its
+ * limit, and nothing was stored.
+ */
+export type ContactWriteOutcome = 'stored' | 'limit'
 
 export type CreateTreasuryInput = {
   smartAccountId: string

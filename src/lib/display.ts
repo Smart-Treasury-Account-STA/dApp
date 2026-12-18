@@ -94,6 +94,11 @@ export function formatTokenAmount(units: bigint, decimals: number): string {
 export function walletApprovalsLabel(
   operations: readonly Pick<WriteOperation, 'strategy'>[]
 ): string {
-  const count = operations.length
+  return walletApprovalCountLabel(operations.length)
+}
+
+/** The same words for a count known before the operations are built: an
+ * "Add" window shows it while the address is still being typed. */
+export function walletApprovalCountLabel(count: number): string {
   return `${count} wallet approval${count === 1 ? '' : 's'}`
 }

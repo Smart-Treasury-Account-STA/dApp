@@ -124,14 +124,6 @@ export type PolicyProbeVerdict =
   | { allowed: true }
   | { allowed: false; reason: PolicyProbeReason; code?: number }
 
-export type ProbeInput = {
-  asset: string
-  destination: string
-  operation: string
-  amount: string
-  expectedVersion: number
-}
-
 export type TreasuryAuthority = {
   owner: string | null
   policyAdminHint: string | null

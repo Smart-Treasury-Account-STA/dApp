@@ -111,7 +111,7 @@ export async function PUT(request: Request, { params }: Params) {
     // The guardians first: they are the write that can be refused, and a
     // refusal must not leave the name changed.
     const outcome = await upsertContacts(smartAccountId, contacts)
-    if (outcome === 'guardian-limit') {
+    if (outcome === 'limit') {
       return badRequest(`At most ${MAX_GUARDIANS} guardians.`)
     }
     if (treasuryName !== undefined) {

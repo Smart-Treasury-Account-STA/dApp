@@ -9,6 +9,7 @@ import {
   networkLabel,
   shortAddress,
   treasuryStatus,
+  walletApprovalCountLabel,
   walletApprovalsLabel,
 } from './display'
 
@@ -113,6 +114,13 @@ describe('formatTokenAmount', () => {
     expect(formatTokenAmount(-12_000_000_000n, 7)).toBe('-1,200.00')
     expect(formatTokenAmount(-19_999_999n, 7)).toBe('-1.99')
     expect(formatTokenAmount(-1n, 7)).toBe('0.00')
+  })
+})
+
+describe('walletApprovalCountLabel', () => {
+  it('words a count of approvals known before the operations are built', () => {
+    expect(walletApprovalCountLabel(1)).toBe('1 wallet approval')
+    expect(walletApprovalCountLabel(2)).toBe('2 wallet approvals')
   })
 })
 

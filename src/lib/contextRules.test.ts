@@ -1,10 +1,7 @@
 import { Address, scValToNative, xdr } from '@stellar/stellar-sdk'
 import { describe, expect, it } from 'vitest'
 
-import {
-  isSelfRemoval,
-  signerRemovalBlock,
-} from '@/features/treasury/writeDrafts'
+import { signerRemovalBlock } from '@/features/treasury/writeDrafts'
 
 import { decodeContextRule, decodeSigners } from './contextRules'
 
@@ -139,15 +136,5 @@ describe('decodeContextRule', () => {
     )
 
     expect(signerRemovalBlock(rule, 1)).toMatch(/external/i)
-  })
-
-  it('identifies the connected wallet by its position in the full signer list', () => {
-    const rule = decodeContextRule(
-      0,
-      onChainRule({ signers: [external(VERIFIER, '04ff'), delegated(G)] })
-    )
-
-    expect(isSelfRemoval(rule, 1, G)).toBe(true)
-    expect(isSelfRemoval(rule, 0, G)).toBe(false)
   })
 })

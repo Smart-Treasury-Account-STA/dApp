@@ -2,7 +2,7 @@ import { Address, xdr } from '@stellar/stellar-sdk'
 import { describe, expect, it } from 'vitest'
 
 import { truncateAddress } from './format'
-import { describeReceipt } from './receipt'
+import { describeReceipt, isConfirmed } from './receipt'
 
 const LABELS = {
   confirmedTitle: 'Scheduled payment created',
@@ -47,6 +47,15 @@ function transferPaidEvent() {
     ),
   })
 }
+
+describe('isConfirmed', () => {
+  it('is true only for a transaction the network confirmed', () => {
+    expect(isConfirmed({ hash: 'h', status: 'SUCCESS' })).toBe(true)
+    expect(isConfirmed({ hash: 'h', status: 'FAILED' })).toBe(false)
+    expect(isConfirmed({ hash: 'h', status: 'PENDING' })).toBe(false)
+    expect(isConfirmed({ hash: 'h', status: 'NOT_FOUND' })).toBe(false)
+  })
+})
 
 describe('describeReceipt', () => {
   it('reports a confirmed transaction as a success', () => {

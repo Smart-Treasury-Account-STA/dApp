@@ -1,51 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import type { ProbeInput } from '@/types'
-
-import {
-  classifyProbeFailure,
-  findAmountCap,
-  isWholePaymentReason,
-  probePolicy,
-} from './policyProbe'
-
-/**
- * Stands in for the deployed policy engine. Mirrors validate_policy's real
- * check order: version, amount > 0, operation, asset (enabled then cap),
- * destination. Rejects with the same message shape the RPC returns.
- */
-function fakeEngine({
-  cap = 10_000_000n,
-  version = 1,
-  allowedOperation = 'transfer',
-  allowedAsset = 'ASSET_OK',
-  allowedDestination = 'DEST_OK',
-}: {
-  cap?: bigint
-  version?: number
-  allowedOperation?: string
-  allowedAsset?: string
-  allowedDestination?: string
-} = {}) {
-  return async (input: ProbeInput) => {
-    const fail = (code: number) => {
-      throw new Error(`HostError: Error(Contract, #${code})`)
-    }
-    if (input.expectedVersion !== version) fail(2006)
-    if (BigInt(input.amount) <= 0n) fail(2002)
-    if (input.operation !== allowedOperation) fail(2008)
-    if (input.asset !== allowedAsset) fail(2003)
-    if (BigInt(input.amount) > cap) fail(2005)
-    if (input.destination !== allowedDestination) fail(2004)
-  }
-}
-
-const base: Omit<ProbeInput, 'amount'> = {
-  asset: 'ASSET_OK',
-  destination: 'DEST_OK',
-  operation: 'transfer',
-  expectedVersion: 1,
-}
+import { classifyProbeFailure, isWholePaymentReason } from './policyProbe'
 
 describe('classifyProbeFailure', () => {
   it('maps each contract code to the dimension it rejected', () => {
@@ -101,50 +56,5 @@ describe('isWholePaymentReason', () => {
 
   it('does not blame a destination for a code it could not classify', () => {
     expect(isWholePaymentReason('unknown')).toBe(true)
-  })
-})
-
-describe('probePolicy', () => {
-  it('reports allowed when the engine accepts', async () => {
-    const verdict = await probePolicy(fakeEngine(), { ...base, amount: '1' })
-    expect(verdict).toEqual({ allowed: true })
-  })
-
-  it('reports the rejected dimension', async () => {
-    const verdict = await probePolicy(fakeEngine(), {
-      ...base,
-      destination: 'DEST_BAD',
-      amount: '1',
-    })
-    expect(verdict).toEqual({
-      allowed: false,
-      reason: 'destination',
-      code: 2004,
-    })
-  })
-})
-
-describe('findAmountCap', () => {
-  it('finds the exact cap', async () => {
-    const cap = await findAmountCap(fakeEngine({ cap: 10_000_000n }), base)
-    expect(cap).toBe(10_000_000n)
-  })
-
-  it('finds a cap that is not a round number', async () => {
-    const cap = await findAmountCap(fakeEngine({ cap: 7_654_321n }), base)
-    expect(cap).toBe(7_654_321n)
-  })
-
-  it('returns null when the asset is rejected for a reason other than the cap', async () => {
-    const cap = await findAmountCap(fakeEngine({ allowedAsset: 'OTHER' }), base)
-    expect(cap).toBeNull()
-  })
-
-  it('ignores the destination, which validate_policy checks after the cap', async () => {
-    const cap = await findAmountCap(fakeEngine({ cap: 500n }), {
-      ...base,
-      destination: 'DEST_BAD',
-    })
-    expect(cap).toBe(500n)
   })
 })

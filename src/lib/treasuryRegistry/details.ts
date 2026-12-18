@@ -1,10 +1,14 @@
 import { and, asc, eq, isNotNull, notExists, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 
-import { isContactAddress, normalizeDisplayName } from '@/lib/contactFields'
+import {
+  CONTACT_LIMITS,
+  isContactAddress,
+  isContactRole,
+  normalizeDisplayName,
+} from '@/lib/contactFields'
 import { getDb } from '@/lib/db'
 import { treasuries, treasuryContacts } from '@/lib/db/schema'
-import { MAX_GUARDIANS } from '@/lib/guardians'
 import type {
   ContactInput,
   ContactRole,
@@ -12,8 +16,11 @@ import type {
   TreasuryContact,
 } from '@/lib/treasuryRegistry/types'
 
-/** The most rows `listContacts` returns, whatever the table holds. */
-export const MAX_LISTED_CONTACTS = 50
+/**
+ * The most rows `listContacts` returns, whatever the table holds: above the
+ * sum of `CONTACT_LIMITS`, so a treasury at every limit is still listed whole.
+ */
+export const MAX_LISTED_CONTACTS = 200
 
 const INVALID_ADDRESS =
   'Address must be a Stellar account (G...) or contract (C...) id.'
@@ -74,13 +81,13 @@ export async function getTreasuryNamesByOwner(
  * entry stores none of the batch. An unknown role is left to the table's
  * CHECK, which holds for every client, not just this one.
  *
- * A treasury keeps at most `MAX_GUARDIANS` guardian contacts. A batch that
- * would leave more stores nothing, its other roles included, and resolves to
- * `guardian-limit`. The count and the insert are one statement because the
- * Neon HTTP driver has no transaction to put them in. Two writes that start
- * at the same instant each count the rows the other has not committed yet,
- * so together they can pass the limit once; every later write is then
- * refused, so the rows cannot keep growing.
+ * A treasury keeps at most `CONTACT_LIMITS[role]` contacts of each role. A
+ * batch that would leave more of any role stores nothing, its other roles
+ * included, and resolves to `limit`. The count and the insert are one
+ * statement because the Neon HTTP driver has no transaction to put them in.
+ * Two writes that start at the same instant each count the rows the other
+ * has not committed yet, so together they can pass a limit once; every later
+ * write is then refused, so the rows cannot keep growing.
  */
 export async function upsertContacts(
   smartAccountId: string,
@@ -104,16 +111,19 @@ export async function upsertContacts(
       name: normalizeDisplayName(contact.name),
     }
   })
-  const guardianAddresses = values
-    .filter((value) => value.role === 'guardian')
-    .map((value) => value.address)
+  const addressesByRole = new Map<ContactRole, string[]>()
+  for (const value of values) {
+    if (!isContactRole(value.role)) continue
+    addressesByRole.set(value.role, [
+      ...(addressesByRole.get(value.role) ?? []),
+      value.address,
+    ])
+  }
   const insert = getDb().insert(treasuryContacts)
   const written = await (
-    guardianAddresses.length === 0
+    addressesByRole.size === 0
       ? insert.values(values)
-      : insert.select(
-          withinGuardianLimit(smartAccountId, values, guardianAddresses)
-        )
+      : insert.select(withinRoleLimits(smartAccountId, values, addressesByRole))
   )
     .onConflictDoUpdate({
       target: [
@@ -124,19 +134,19 @@ export async function upsertContacts(
       set: { name: sql`excluded.name`, updatedAt: sql`now()` },
     })
     .returning({ address: treasuryContacts.address })
-  return written.length === 0 ? 'guardian-limit' : 'stored'
+  return written.length === 0 ? 'limit' : 'stored'
 }
 
 /**
- * The batch as a SELECT that yields every row, or none when the guardians
- * already stored under other addresses plus the batch's own would pass
- * `MAX_GUARDIANS`. The six columns are the table's, in its order: that is
- * what `insert().select()` requires of a raw query.
+ * The batch as a SELECT that yields every row, or none when, for any role in
+ * it, the contacts already stored under other addresses plus the batch's own
+ * would pass that role's limit. The six columns are the table's, in its
+ * order: that is what `insert().select()` requires of a raw query.
  */
-function withinGuardianLimit(
+function withinRoleLimits(
   smartAccountId: string,
   values: Array<typeof treasuryContacts.$inferInsert>,
-  guardianAddresses: string[]
+  addressesByRole: ReadonlyMap<ContactRole, string[]>
 ) {
   const rows = sql.join(
     values.map(
@@ -145,19 +155,25 @@ function withinGuardianLimit(
     ),
     sql`, `
   )
-  const batchAddresses = sql.join(
-    guardianAddresses.map((address) => sql`${address}`),
-    sql`, `
+  const withinEveryLimit = sql.join(
+    [...addressesByRole].map(([role, addresses]) => {
+      const batchAddresses = sql.join(
+        addresses.map((address) => sql`${address}`),
+        sql`, `
+      )
+      return sql`(
+        select count(*) from ${treasuryContacts}
+        where ${treasuryContacts.smartAccountId} = ${smartAccountId}
+          and ${treasuryContacts.role} = ${role}
+          and ${treasuryContacts.address} not in (${batchAddresses})
+      ) + ${addresses.length}::int <= ${CONTACT_LIMITS[role]}::int`
+    }),
+    sql` and `
   )
   return sql`
     select batch.smart_account_id, batch.address, batch.role, batch.name, now(), now()
     from (values ${rows}) as batch (smart_account_id, address, role, name)
-    where (
-      select count(*) from ${treasuryContacts}
-      where ${treasuryContacts.smartAccountId} = ${smartAccountId}
-        and ${treasuryContacts.role} = 'guardian'
-        and ${treasuryContacts.address} not in (${batchAddresses})
-    ) + ${guardianAddresses.length}::int <= ${MAX_GUARDIANS}::int`
+    where ${withinEveryLimit}`
 }
 
 /**

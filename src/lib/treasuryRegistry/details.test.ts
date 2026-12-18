@@ -9,6 +9,7 @@ import {
   vi,
 } from 'vitest'
 
+import { CONTACT_LIMITS } from '@/lib/contactFields'
 import type { Database } from '@/lib/db'
 import { treasuries, treasuryContacts } from '@/lib/db/schema'
 import { createTestDatabase } from '@/lib/db/testing'
@@ -226,9 +227,7 @@ describe('guardian limit', () => {
 
   it('refuses a fourth guardian and writes nothing', async () => {
     await upsertContacts(SMART, three)
-    expect(await upsertContacts(SMART, [guardian(G4, 'Dan')])).toBe(
-      'guardian-limit'
-    )
+    expect(await upsertContacts(SMART, [guardian(G4, 'Dan')])).toBe('limit')
     expect(await stored()).toEqual(sorted(three))
   })
 
@@ -240,7 +239,7 @@ describe('guardian limit', () => {
         guardian(G3, 'Carol'),
         guardian(G4, 'Dan'),
       ])
-    ).toBe('guardian-limit')
+    ).toBe('limit')
     expect(await stored()).toEqual(sorted(three.slice(0, 2)))
   })
 
@@ -279,7 +278,7 @@ describe('guardian limit', () => {
         { address: G5, role: 'signer', name: 'Signer' },
         guardian(G4, 'Dan'),
       ])
-    ).toBe('guardian-limit')
+    ).toBe('limit')
     expect(await listContacts(SMART, 'signer')).toEqual([])
   })
 
@@ -298,6 +297,68 @@ describe('guardian limit', () => {
     await upsertContacts(SMART2, three)
     expect(await upsertContacts(SMART, three)).toBe('stored')
     expect(await stored()).toEqual(sorted(three))
+  })
+})
+
+describe('signer and beneficiary limits', () => {
+  // Written straight to the table: valid strkeys are not needed to count.
+  const fill = (role: 'signer' | 'beneficiary', count: number) =>
+    harness.db.insert(treasuryContacts).values(
+      Array.from({ length: count }, (_, i) => ({
+        smartAccountId: SMART,
+        address: `X${role}${String(i).padStart(3, '0')}`,
+        role,
+        name: `${role} ${i}`,
+      }))
+    )
+
+  it.each(['signer', 'beneficiary'] as const)(
+    'stores the last %s the limit allows',
+    async (role) => {
+      await fill(role, CONTACT_LIMITS[role] - 1)
+      expect(
+        await upsertContacts(SMART, [{ address: G1, role, name: 'Last' }])
+      ).toBe('stored')
+      expect(await listContacts(SMART, role)).toHaveLength(CONTACT_LIMITS[role])
+    }
+  )
+
+  it.each(['signer', 'beneficiary'] as const)(
+    'refuses one %s past the limit and writes nothing',
+    async (role) => {
+      await fill(role, CONTACT_LIMITS[role])
+      expect(
+        await upsertContacts(SMART, [{ address: G1, role, name: 'Extra' }])
+      ).toBe('limit')
+      expect(
+        (await listContacts(SMART, role)).some((c) => c.address === G1)
+      ).toBe(false)
+    }
+  )
+
+  it('renames a stored beneficiary at the limit', async () => {
+    await fill('beneficiary', CONTACT_LIMITS.beneficiary - 1)
+    await upsertContacts(SMART, [
+      { address: G1, role: 'beneficiary', name: 'Acme' },
+    ])
+    expect(
+      await upsertContacts(SMART, [
+        { address: G1, role: 'beneficiary', name: 'Acme Ltd' },
+      ])
+    ).toBe('stored')
+    expect(
+      (await listContacts(SMART, 'beneficiary')).find((c) => c.address === G1)
+        ?.name
+    ).toBe('Acme Ltd')
+  })
+
+  it('still stores a beneficiary when the signers are at the limit', async () => {
+    await fill('signer', CONTACT_LIMITS.signer)
+    expect(
+      await upsertContacts(SMART, [
+        { address: G1, role: 'beneficiary', name: 'Acme' },
+      ])
+    ).toBe('stored')
   })
 })
 
@@ -377,5 +438,10 @@ describe('listContacts bound', () => {
       }))
     )
     expect(await listContacts(SMART)).toHaveLength(MAX_LISTED_CONTACTS)
+  })
+
+  it('lists every contact the limits allow', () => {
+    const allowed = Object.values(CONTACT_LIMITS).reduce((a, b) => a + b, 0)
+    expect(MAX_LISTED_CONTACTS).toBeGreaterThanOrEqual(allowed)
   })
 })

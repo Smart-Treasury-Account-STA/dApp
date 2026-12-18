@@ -2,12 +2,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
   DeployedCodeMismatchError,
+  deleteContact,
   deleteGuardianContact,
   fetchMyTreasuryNames,
   fetchTreasury,
   fetchTreasuryDetails,
   registerTreasury,
   replaceGuardianContact,
+  saveContact,
   saveTreasuryDetails,
 } from '@/features/treasury/treasuryRegistryClient'
 import type { CreateTreasuryInput } from '@/lib/treasuryRegistry/types'
@@ -149,6 +151,49 @@ describe('treasury details client', () => {
   it("deleteGuardianContact throws the server's error", async () => {
     respond(401, { error: 'Sign in with your wallet first.' })
     await expect(deleteGuardianContact(ID, GUARDIAN)).rejects.toThrow(/Sign in/)
+  })
+
+  it('saveContact PUTs one contact as JSON', async () => {
+    respond(200, { ok: true })
+    await saveContact(INPUT.smartAccountId, {
+      address: 'GADDR',
+      name: 'Acme',
+      role: 'beneficiary',
+    })
+    const [url, init] = fetchMock.mock.calls[0]
+    expect(String(url)).toMatch(
+      new RegExp(`/api/treasuries/${INPUT.smartAccountId}/contacts$`)
+    )
+    expect(init.method).toBe('PUT')
+    expect(init.credentials).toBe('same-origin')
+    expect(JSON.parse(init.body)).toEqual({
+      address: 'GADDR',
+      name: 'Acme',
+      role: 'beneficiary',
+    })
+  })
+
+  it("saveContact throws the server's error", async () => {
+    respond(400, { error: 'At most 100 beneficiaries.' })
+    await expect(
+      saveContact(INPUT.smartAccountId, {
+        address: 'GADDR',
+        name: 'Acme',
+        role: 'beneficiary',
+      })
+    ).rejects.toThrow('At most 100 beneficiaries.')
+  })
+
+  it('deleteContact DELETEs with the address and the role given', async () => {
+    respond(200, { deleted: true })
+    expect(
+      await deleteContact(INPUT.smartAccountId, 'GADDR', 'beneficiary')
+    ).toBe(true)
+    const [url, init] = fetchMock.mock.calls[0]
+    expect(String(url)).toContain(
+      `/api/treasuries/${INPUT.smartAccountId}/contacts?address=GADDR&role=beneficiary`
+    )
+    expect(init.method).toBe('DELETE')
   })
 
   it('replaceGuardianContact PATCHes the old contact with the new address and name', async () => {

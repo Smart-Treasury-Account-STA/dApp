@@ -70,6 +70,16 @@ function summarizeEvents(
 }
 
 /**
+ * Whether the network confirmed the transaction. What must follow only a
+ * write that happened (forgetting a removed member's name, signing the next
+ * step) waits for this: a rejected or still-unknown transaction changed
+ * nothing that is known.
+ */
+export function isConfirmed(receipt: TransactionReceipt): boolean {
+  return receipt.status === 'SUCCESS'
+}
+
+/**
  * Turns a submission receipt into what the operator should be told.
  *
  * Polling waits a bounded time and then reports whatever it last saw, so a

@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   DELETE,
   PATCH,
+  PUT,
 } from '@/app/api/treasuries/[smartAccountId]/contacts/route'
 
 const getTreasury = vi.hoisted(() => vi.fn())
@@ -10,9 +11,11 @@ vi.mock('@/lib/treasuryRegistry/store', () => ({ getTreasury }))
 
 const deleteContact = vi.hoisted(() => vi.fn())
 const replaceGuardianContact = vi.hoisted(() => vi.fn())
+const upsertContacts = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/treasuryRegistry/details', () => ({
   deleteContact,
   replaceGuardianContact,
+  upsertContacts,
 }))
 
 const readRelayerSessionSubject = vi.hoisted(() => vi.fn())
@@ -58,7 +61,23 @@ function patch(
   )
 }
 
+function put(
+  body: unknown = { address: GUARDIAN, name: ' Acme ', role: 'beneficiary' },
+  raw?: string
+) {
+  return PUT(
+    new Request(`https://app.test/api/treasuries/${ID}/contacts`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: raw ?? JSON.stringify(body),
+    }),
+    { params: Promise.resolve({ smartAccountId: ID }) }
+  )
+}
+
 beforeEach(() => {
+  upsertContacts.mockReset()
+  upsertContacts.mockResolvedValue('stored')
   replaceGuardianContact.mockReset()
   replaceGuardianContact.mockResolvedValue(true)
   vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -113,9 +132,18 @@ describe('DELETE /contacts', () => {
     expect(await (await del()).json()).toEqual({ deleted: false })
   })
 
-  it('is 400 for a role other than guardian', async () => {
-    expect((await del(`address=${GUARDIAN}&role=signer`)).status).toBe(400)
+  it.each(['signer', 'beneficiary'] as const)(
+    'deletes a %s contact for the owner',
+    async (role) => {
+      expect((await del(`address=${GUARDIAN}&role=${role}`)).status).toBe(200)
+      expect(deleteContact).toHaveBeenCalledWith(ID, GUARDIAN, role)
+    }
+  )
+
+  it('is 400 for a missing or unknown role', async () => {
+    expect((await del(`address=${GUARDIAN}&role=admin`)).status).toBe(400)
     expect((await del(`address=${GUARDIAN}`)).status).toBe(400)
+    expect(deleteContact).not.toHaveBeenCalled()
   })
 
   it('is 400 for a missing or invalid address', async () => {
@@ -124,6 +152,95 @@ describe('DELETE /contacts', () => {
       (await del(`address=${GUARDIAN.toLowerCase()}&role=guardian`)).status
     ).toBe(400)
     expect(deleteContact).not.toHaveBeenCalled()
+  })
+})
+
+describe('PUT /contacts', () => {
+  it('is 401 without a session', async () => {
+    readRelayerSessionSubject.mockReturnValue(null)
+    expect((await put()).status).toBe(401)
+  })
+
+  it('is 403 for a stranger and for a signer, storing nothing', async () => {
+    readRelayerSessionSubject.mockReturnValue(STRANGER)
+    expect((await put()).status).toBe(403)
+    readRelayerSessionSubject.mockReturnValue(SIGNER)
+    expect((await put()).status).toBe(403)
+    expect(upsertContacts).not.toHaveBeenCalled()
+  })
+
+  it.each(['guardian', 'signer', 'beneficiary'] as const)(
+    'stores one %s contact with its trimmed name',
+    async (role) => {
+      const response = await put({ address: GUARDIAN, name: ' Acme ', role })
+      expect(response.status).toBe(200)
+      expect(upsertContacts).toHaveBeenCalledWith(ID, [
+        { address: GUARDIAN, name: 'Acme', role },
+      ])
+    }
+  )
+
+  it('is 400 with the role limit when the store refuses', async () => {
+    upsertContacts.mockResolvedValue('limit')
+    const response = await put()
+    expect(response.status).toBe(400)
+    expect(await response.json()).toEqual({
+      error: 'At most 100 beneficiaries.',
+    })
+  })
+
+  it('names the guardian and signer limits', async () => {
+    upsertContacts.mockResolvedValue('limit')
+    expect(
+      await (
+        await put({ address: GUARDIAN, name: 'Ana', role: 'guardian' })
+      ).json()
+    ).toEqual({ error: 'At most 3 guardians.' })
+    expect(
+      await (
+        await put({ address: GUARDIAN, name: 'Ana', role: 'signer' })
+      ).json()
+    ).toEqual({ error: 'At most 20 signers.' })
+  })
+
+  it('is 400 for an unknown role, storing nothing', async () => {
+    expect(
+      (await put({ address: GUARDIAN, name: 'Ana', role: 'admin' })).status
+    ).toBe(400)
+    expect(upsertContacts).not.toHaveBeenCalled()
+  })
+
+  it('is 400 for an invalid address', async () => {
+    expect(
+      (
+        await put({
+          address: GUARDIAN.toLowerCase(),
+          name: 'Ana',
+          role: 'signer',
+        })
+      ).status
+    ).toBe(400)
+    expect(upsertContacts).not.toHaveBeenCalled()
+  })
+
+  it('is 400 for a blank name', async () => {
+    expect(
+      (await put({ address: GUARDIAN, name: '  ', role: 'signer' })).status
+    ).toBe(400)
+    expect(upsertContacts).not.toHaveBeenCalled()
+  })
+
+  it('is 400 for malformed JSON', async () => {
+    expect((await put(undefined, '{')).status).toBe(400)
+  })
+
+  it('is 500 with a fixed message when the store throws', async () => {
+    upsertContacts.mockRejectedValue(new Error('connection string leaked'))
+    const response = await put()
+    expect(response.status).toBe(500)
+    expect(await response.json()).toEqual({
+      error: 'Could not save the name.',
+    })
   })
 })
 

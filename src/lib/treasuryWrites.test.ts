@@ -7,9 +7,15 @@ import {
   addContextRuleOperation,
   addGuardianOperation,
   addSignerOperation,
+  applyGuardianRemovalOperation,
+  applyThresholdChangeOperation,
   bumpVersionOperation,
+  cancelGuardianRemovalOperation,
+  cancelThresholdChangeOperation,
   freezeOperation,
   pauseOperation,
+  proposeRemoveGuardianOperation,
+  proposeThresholdChangeOperation,
   removeContextRuleOperation,
   removeSignerOperation,
   setAssetRuleOperation,
@@ -224,6 +230,77 @@ describe('recovery_manager write descriptors', () => {
     })
 
     expect(op.contractId).toBe(customRecoveryManager)
+  })
+})
+
+describe('guardian removal and threshold descriptors', () => {
+  const customRecoveryManager =
+    'CB4KZJ3I4XANE6GWPAMXCNXQ34PTQWPXVKFBBMLNKV25GAOXQC7RQUMS'
+  const contracts = {
+    ...STELLAR_CONFIG.contracts,
+    recoveryManager: customRecoveryManager,
+  }
+
+  it.each([
+    ['propose_remove_guardian', proposeRemoveGuardianOperation],
+    ['cancel_guardian_removal', cancelGuardianRemovalOperation],
+    ['apply_guardian_removal', applyGuardianRemovalOperation],
+  ] as const)(
+    '%s calls the recovery manager with the guardian address',
+    (functionName, build) => {
+      const op = build({ guardian: SIGNER, contracts })
+
+      expect(op.contractId).toBe(customRecoveryManager)
+      expect(op.functionName).toBe(functionName)
+      expect(op.strategy).toBe('source-account')
+      expect(op.args).toHaveLength(1)
+      expect(Address.fromScVal(op.args[0]).toString()).toBe(SIGNER)
+      expect(op.summary).toContain(SIGNER)
+    }
+  )
+
+  it('propose_threshold_change sends the new threshold as a u32', () => {
+    const op = proposeThresholdChangeOperation({ newThreshold: 2, contracts })
+
+    expect(op.contractId).toBe(customRecoveryManager)
+    expect(op.functionName).toBe('propose_threshold_change')
+    expect(op.strategy).toBe('source-account')
+    expect(op.args).toHaveLength(1)
+    expect(op.args[0].switch()).toEqual(xdr.ScValType.scvU32())
+    expect(op.args[0].u32()).toBe(2)
+  })
+
+  it.each([
+    ['cancel_threshold_change', cancelThresholdChangeOperation],
+    ['apply_threshold_change', applyThresholdChangeOperation],
+  ] as const)('%s takes no argument', (functionName, build) => {
+    const op = build({ contracts })
+
+    expect(op.contractId).toBe(customRecoveryManager)
+    expect(op.functionName).toBe(functionName)
+    expect(op.strategy).toBe('source-account')
+    expect(op.args).toEqual([])
+  })
+
+  it('gives each guardian write its own id, so two never collide', () => {
+    const ids = [
+      proposeRemoveGuardianOperation({ guardian: SIGNER }),
+      cancelGuardianRemovalOperation({ guardian: SIGNER }),
+      applyGuardianRemovalOperation({ guardian: SIGNER }),
+      proposeThresholdChangeOperation({ newThreshold: 2 }),
+      cancelThresholdChangeOperation({}),
+      applyThresholdChangeOperation({}),
+    ].map((op) => op.id)
+    expect(new Set(ids).size).toBe(ids.length)
+  })
+
+  it('says a removal and a threshold change wait about a day', () => {
+    expect(
+      proposeRemoveGuardianOperation({ guardian: SIGNER }).summary
+    ).toMatch(/about a day/)
+    expect(
+      proposeThresholdChangeOperation({ newThreshold: 2 }).summary
+    ).toMatch(/about a day/)
   })
 })
 

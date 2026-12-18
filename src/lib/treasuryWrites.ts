@@ -307,3 +307,114 @@ export function addGuardianOperation({
     summary: `Register ${guardian} as a guardian. It activates in about a day, not immediately.`,
   }
 }
+
+/**
+ * The guardian writes below follow `add_guardian`: the recovery manager
+ * checks its own admin (the treasury's creator, fixed at deployment) on the
+ * three that propose or cancel, and nobody on the two `apply_*` calls, which
+ * anyone may send once the ~1 day delay
+ * (`GUARDIAN_CHANGE_DELAY_LEDGERS`) has passed. All are `source-account`
+ * writes: the wallet signs the transaction, not a SmartAccount entry.
+ *
+ * A removal or a threshold change is two transactions a day apart: the
+ * proposal changes nothing by itself, and nothing applies it automatically.
+ */
+export function proposeRemoveGuardianOperation({
+  guardian,
+  contracts = STELLAR_CONFIG.contracts,
+}: {
+  guardian: string
+  contracts?: ContractSet
+}): WriteOperation {
+  return {
+    id: `propose-remove-guardian:${guardian}`,
+    contractId: contracts.recoveryManager,
+    functionName: 'propose_remove_guardian',
+    args: [addressScVal(guardian)],
+    strategy: 'source-account',
+    summary: `Schedule the removal of guardian ${guardian}. It stays a guardian until the removal is finished, which is possible after about a day and can be cancelled until then.`,
+  }
+}
+
+export function cancelGuardianRemovalOperation({
+  guardian,
+  contracts = STELLAR_CONFIG.contracts,
+}: {
+  guardian: string
+  contracts?: ContractSet
+}): WriteOperation {
+  return {
+    id: `cancel-guardian-removal:${guardian}`,
+    contractId: contracts.recoveryManager,
+    functionName: 'cancel_guardian_removal',
+    args: [addressScVal(guardian)],
+    strategy: 'source-account',
+    summary: `Cancel the scheduled removal of guardian ${guardian}. It stays a guardian.`,
+  }
+}
+
+export function applyGuardianRemovalOperation({
+  guardian,
+  contracts = STELLAR_CONFIG.contracts,
+}: {
+  guardian: string
+  contracts?: ContractSet
+}): WriteOperation {
+  return {
+    id: `apply-guardian-removal:${guardian}`,
+    contractId: contracts.recoveryManager,
+    functionName: 'apply_guardian_removal',
+    args: [addressScVal(guardian)],
+    strategy: 'source-account',
+    summary: `Finish removing guardian ${guardian}. It can no longer approve a recovery or freeze this treasury.`,
+  }
+}
+
+export function proposeThresholdChangeOperation({
+  newThreshold,
+  contracts = STELLAR_CONFIG.contracts,
+}: {
+  newThreshold: number
+  contracts?: ContractSet
+}): WriteOperation {
+  return {
+    id: `propose-threshold-change:${newThreshold}`,
+    contractId: contracts.recoveryManager,
+    functionName: 'propose_threshold_change',
+    args: [u32ScVal(newThreshold)],
+    strategy: 'source-account',
+    summary: `Propose that a recovery needs ${newThreshold} guardian approval${newThreshold === 1 ? '' : 's'}. It replaces any change already proposed, and can be applied after about a day.`,
+  }
+}
+
+export function cancelThresholdChangeOperation({
+  contracts = STELLAR_CONFIG.contracts,
+}: {
+  contracts?: ContractSet
+}): WriteOperation {
+  return {
+    id: 'cancel-threshold-change',
+    contractId: contracts.recoveryManager,
+    functionName: 'cancel_threshold_change',
+    args: [],
+    strategy: 'source-account',
+    summary:
+      'Cancel the proposed change to the number of guardian approvals a recovery needs.',
+  }
+}
+
+export function applyThresholdChangeOperation({
+  contracts = STELLAR_CONFIG.contracts,
+}: {
+  contracts?: ContractSet
+}): WriteOperation {
+  return {
+    id: 'apply-threshold-change',
+    contractId: contracts.recoveryManager,
+    functionName: 'apply_threshold_change',
+    args: [],
+    strategy: 'source-account',
+    summary:
+      'Apply the proposed number of guardian approvals a recovery needs. It takes effect at once, for recoveries already open too.',
+  }
+}
