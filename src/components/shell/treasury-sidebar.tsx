@@ -18,7 +18,12 @@ import {
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 
-import { Menu, MenuLink, MenuSeparator } from '@/components/shell/menu'
+import {
+  Menu,
+  MenuLink,
+  MenuScrollGroup,
+  MenuSeparator,
+} from '@/components/shell/menu'
 import { RoleBadge } from '@/components/shell/role-badge'
 import { ShowNamesButton } from '@/components/shell/show-names-button'
 import { SiteHomeLink } from '@/components/shell/site-home-link'
@@ -147,36 +152,13 @@ export function TreasurySidebar({ page }: { page: TreasuryPage | null }) {
             <span className="text-muted-foreground px-2.5 pt-2 pb-1.5 text-[11px] font-medium tracking-[0.08em] uppercase">
               Switch treasury
             </span>
-            <Link
-              aria-current="page"
-              className="bg-primary-soft text-foreground flex items-center gap-2.5 rounded-lg p-2.5"
-              href={treasuryHref(smartAccountId, 'overview')}
-              onClick={close}
-              role="menuitem"
-            >
-              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                <span
-                  className={cn(
-                    'truncate text-sm font-medium',
-                    !name && 'font-mono'
-                  )}
-                  title={name ?? undefined}
-                >
-                  {treasuryLabel(name, smartAccountId)}
-                </span>
-                {roles.length > 0 ? (
-                  <span className="text-muted-foreground text-xs">
-                    {roles.join(' · ')}
-                  </span>
-                ) : null}
-              </span>
-              <Check aria-hidden className="text-info" size={16} />
-            </Link>
-            {others.map((treasury) => (
+            {/* Only the treasuries scroll: the label above and the two links
+                below stay in view however many there are. */}
+            <MenuScrollGroup label="Your treasuries">
               <Link
-                className="text-foreground hover:bg-background flex items-center gap-2.5 rounded-lg p-2.5"
-                href={treasuryHref(treasury.smartAccountId, 'overview')}
-                key={treasury.smartAccountId}
+                aria-current="page"
+                className="bg-primary-soft text-foreground flex items-center gap-2.5 rounded-lg p-2.5"
+                href={treasuryHref(smartAccountId, 'overview')}
                 onClick={close}
                 role="menuitem"
               >
@@ -184,21 +166,48 @@ export function TreasurySidebar({ page }: { page: TreasuryPage | null }) {
                   <span
                     className={cn(
                       'truncate text-sm font-medium',
-                      !otherName(treasury.smartAccountId) && 'font-mono'
+                      !name && 'font-mono'
                     )}
-                    title={otherName(treasury.smartAccountId)}
+                    title={name ?? undefined}
                   >
-                    {treasuryLabel(
-                      otherName(treasury.smartAccountId),
-                      treasury.smartAccountId
-                    )}
+                    {treasuryLabel(name, smartAccountId)}
                   </span>
-                  {/* Listed because the registry has this wallet as its
-                      owner; its other roles are not read here. */}
-                  <span className="text-muted-foreground text-xs">Owner</span>
+                  {roles.length > 0 ? (
+                    <span className="text-muted-foreground text-xs">
+                      {roles.join(' · ')}
+                    </span>
+                  ) : null}
                 </span>
+                <Check aria-hidden className="text-info" size={16} />
               </Link>
-            ))}
+              {others.map((treasury) => (
+                <Link
+                  className="text-foreground hover:bg-background flex items-center gap-2.5 rounded-lg p-2.5"
+                  href={treasuryHref(treasury.smartAccountId, 'overview')}
+                  key={treasury.smartAccountId}
+                  onClick={close}
+                  role="menuitem"
+                >
+                  <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                    <span
+                      className={cn(
+                        'truncate text-sm font-medium',
+                        !otherName(treasury.smartAccountId) && 'font-mono'
+                      )}
+                      title={otherName(treasury.smartAccountId)}
+                    >
+                      {treasuryLabel(
+                        otherName(treasury.smartAccountId),
+                        treasury.smartAccountId
+                      )}
+                    </span>
+                    {/* Listed because the registry has this wallet as its
+                        owner; its other roles are not read here. */}
+                    <span className="text-muted-foreground text-xs">Owner</span>
+                  </span>
+                </Link>
+              ))}
+            </MenuScrollGroup>
             <MenuSeparator />
             <MenuLink href="/treasuries" onSelect={close}>
               <LayoutGrid aria-hidden size={16} strokeWidth={1.8} />

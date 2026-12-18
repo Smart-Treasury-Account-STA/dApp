@@ -173,6 +173,31 @@ export function MenuLink({
   )
 }
 
+/**
+ * A run of items that scrolls once it is taller than five rows and a half
+ * (a two-line row is 3.625rem). The half row is on purpose: it shows that
+ * the list goes on where the system hides scrollbars. In a short window the
+ * run shrinks, down to two rows, so the items after it stay in view: 20rem
+ * is the room the treasury switcher needs around its list.
+ */
+export function MenuScrollGroup({
+  children,
+  label,
+}: {
+  children: ReactNode
+  label: string
+}) {
+  return (
+    <div
+      aria-label={label}
+      className="flex max-h-[clamp(7.5rem,calc(100dvh-20rem),20.5rem)] flex-col gap-0.5 overflow-y-auto overscroll-contain"
+      role="group"
+    >
+      {children}
+    </div>
+  )
+}
+
 export function MenuSeparator() {
   return <span aria-hidden className="bg-muted my-1 h-px" />
 }
