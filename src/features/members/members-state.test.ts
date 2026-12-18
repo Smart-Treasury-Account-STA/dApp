@@ -7,6 +7,7 @@ import {
   canForgetBeneficiary,
   canForgetGuardian,
   canForgetSigner,
+  canNameGuardian,
   finishRemovalBlock,
   formatWhen,
   guardianPlanApprovals,
@@ -21,6 +22,9 @@ import {
   thresholdChangeStatus,
   thresholdSuggestion,
   thresholdText,
+  unlistedGuardians,
+  unlistedLine,
+  unnamedGuardians,
   validateMemberDraft,
 } from '@/features/members/members-state'
 import type { ScheduledIntentRecord } from '@/lib/scheduledIntents'
@@ -118,6 +122,178 @@ describe('guardianRows', () => {
     expect(guardianRows([contact(G1, 'Alice')], {}, READ)[0].status).toEqual({
       kind: 'unknown',
     })
+  })
+})
+
+describe('guardianRows, with guardians found in the events', () => {
+  const ON_CHAIN = { activatesAt: 1, removalAt: null }
+
+  it('gives an unnamed row, after the named ones, to an address with a Guardian entry', () => {
+    expect(
+      guardianRows(
+        [contact(G1, 'Alice')],
+        { [G1]: ON_CHAIN, [G2]: ON_CHAIN },
+        READ,
+        [G2]
+      )
+    ).toEqual([
+      { address: G1, name: 'Alice', status: { kind: 'active' } },
+      { address: G2, name: null, status: { kind: 'active' } },
+    ])
+  })
+
+  it('gives an unnamed row its status from the ledger, a scheduled removal included', () => {
+    const [row] = guardianRows(
+      [],
+      { [G1]: { activatesAt: 500, removalAt: 1_000_000 } },
+      READ,
+      [G1]
+    )
+    expect(row).toMatchObject({
+      name: null,
+      status: { kind: 'removing', due: true },
+    })
+  })
+
+  it('gives no row to an address that is no longer a guardian', () => {
+    expect(
+      guardianRows([], { [G1]: { activatesAt: null, removalAt: null } }, READ, [
+        G1,
+      ])
+    ).toEqual([])
+  })
+
+  it('gives no row to an address the read did not cover', () => {
+    expect(guardianRows([], {}, READ, [G1])).toEqual([])
+  })
+
+  it('gives one row, named, to an address that has a contact', () => {
+    expect(
+      guardianRows([contact(G1, 'Alice')], { [G1]: ON_CHAIN }, READ, [G1])
+    ).toEqual([{ address: G1, name: 'Alice', status: { kind: 'active' } }])
+  })
+
+  it('still names an address whose only contact is not a guardian contact as unnamed', () => {
+    // A beneficiary name is not a guardian name: the store keys them apart.
+    expect(
+      guardianRows(
+        [contact(G1, 'Acme', 'beneficiary')],
+        { [G1]: ON_CHAIN },
+        READ,
+        [G1]
+      )
+    ).toEqual([{ address: G1, name: null, status: { kind: 'active' } }])
+  })
+
+  it('lists an address found twice once', () => {
+    expect(guardianRows([], { [G1]: ON_CHAIN }, READ, [G1, G1])).toHaveLength(1)
+  })
+
+  it('is unchanged with no address found', () => {
+    expect(
+      guardianRows([contact(G1, 'Alice')], { [G1]: ON_CHAIN }, READ)
+    ).toEqual(
+      guardianRows([contact(G1, 'Alice')], { [G1]: ON_CHAIN }, READ, [])
+    )
+  })
+})
+
+describe('guardians with no row', () => {
+  const row = (
+    name: string | null,
+    kind: 'active' | 'activating' | 'removing' | 'planned' | 'unknown'
+  ) => ({
+    address: G1,
+    name,
+    status:
+      kind === 'activating'
+        ? { kind, at: null }
+        : kind === 'removing'
+          ? { kind, at: null, due: false }
+          : { kind },
+  })
+
+  it('counts none unlisted when the events found the unnamed guardian', () => {
+    expect(
+      unlistedGuardians({
+        count: 3,
+        rows: [
+          row('Alice', 'active'),
+          row('Bob', 'active'),
+          row(null, 'active'),
+        ],
+      })
+    ).toBe(0)
+  })
+
+  it('counts one unlisted when the events found nothing', () => {
+    expect(
+      unlistedGuardians({
+        count: 3,
+        rows: [row('Alice', 'active'), row('Bob', 'active')],
+      })
+    ).toBe(1)
+  })
+
+  it('counts a guardian that is activating or leaving as listed', () => {
+    expect(
+      unlistedGuardians({
+        count: 2,
+        rows: [row('Alice', 'activating'), row(null, 'removing')],
+      })
+    ).toBe(0)
+  })
+
+  it('does not subtract a planned name, which is not on chain', () => {
+    expect(
+      unlistedGuardians({
+        count: 2,
+        rows: [row('Alice', 'active'), row('Bob', 'planned')],
+      })
+    ).toBe(1)
+  })
+
+  it('does not subtract a row the read did not cover', () => {
+    expect(
+      unlistedGuardians({ count: 1, rows: [row('Alice', 'unknown')] })
+    ).toBe(1)
+  })
+
+  it('is never below 0', () => {
+    expect(
+      unlistedGuardians({
+        count: 1,
+        rows: [row('Alice', 'active'), row('Bob', 'active')],
+      })
+    ).toBe(0)
+  })
+
+  it('counts the guardians on chain that have no name, found or not', () => {
+    expect(
+      unnamedGuardians({
+        count: 3,
+        rows: [
+          row('Alice', 'active'),
+          row('Bob', 'planned'),
+          row(null, 'active'),
+        ],
+      })
+    ).toBe(2)
+  })
+
+  it('counts no unnamed guardian when every guardian on chain is named', () => {
+    expect(
+      unnamedGuardians({
+        count: 2,
+        rows: [row('Alice', 'active'), row('Bob', 'removing')],
+      })
+    ).toBe(0)
+    expect(
+      unnamedGuardians({
+        count: 1,
+        rows: [row('Alice', 'active'), row('Bob', 'active')],
+      })
+    ).toBe(0)
   })
 })
 
@@ -742,6 +918,44 @@ describe('thresholdChangeStatus', () => {
         READ
       ).due
     ).toBe(true)
+  })
+})
+
+describe('unlistedLine', () => {
+  it('says one guardian is too old to be found once every event was read', () => {
+    expect(unlistedLine(1, 'complete')).toBe(
+      '1 guardian is not listed here: it was added without a name, too long ago to be found on the network. Name it with its address to list it.'
+    )
+  })
+
+  it('words several guardians in the plural', () => {
+    expect(unlistedLine(2, 'complete')).toBe(
+      '2 guardians are not listed here: they were added without a name, too long ago to be found on the network. Name them with their addresses to list them.'
+    )
+  })
+
+  it('does not call the list complete when the scan was cut short', () => {
+    expect(unlistedLine(1, 'truncated')).toBe(
+      '1 guardian is not listed here: it was added without a name, and not every recent event of the network could be read. Name it with its address to list it.'
+    )
+  })
+
+  it('says the events could not be read when the scan failed', () => {
+    expect(unlistedLine(1, 'failed')).toBe(
+      '1 guardian is not listed here: it was added without a name, and the recent events of the network could not be read. Name it with its address to list it.'
+    )
+  })
+})
+
+describe('naming a guardian', () => {
+  it('names an address only when a fresh read shows a guardian', () => {
+    expect(canNameGuardian({ activatesAt: 12, removalAt: null })).toBe(true)
+    expect(canNameGuardian({ activatesAt: null, removalAt: null })).toBe(false)
+    expect(canNameGuardian(undefined)).toBe(false)
+  })
+
+  it('names a guardian whose removal is scheduled: it is still a guardian', () => {
+    expect(canNameGuardian({ activatesAt: 12, removalAt: 900 })).toBe(true)
   })
 })
 

@@ -25,6 +25,7 @@ import {
   addGuardianPlan,
   applyThresholdBlock,
   canForgetGuardian,
+  canNameGuardian,
   finishRemovalBlock,
   formatWhen,
   guardianPlanApprovals,
@@ -36,6 +37,9 @@ import {
   thresholdChangeStatus,
   thresholdSuggestion,
   thresholdText,
+  unlistedGuardians,
+  unlistedLine,
+  unnamedGuardians,
   validateMemberDraft,
 } from '@/features/members/members-state'
 import type {
@@ -43,7 +47,11 @@ import type {
   GuardianRow,
   GuardianStatus,
 } from '@/features/members/members-state'
-import { memberKeys, useGuardianEntries } from '@/features/members/queries'
+import {
+  memberKeys,
+  useGuardianEntries,
+  useGuardianEventAddresses,
+} from '@/features/members/queries'
 import { limitAccess } from '@/features/security/security-state'
 import type { StageRequest } from '@/features/security/use-staged-write'
 import type { useStagedWrite } from '@/features/security/use-staged-write'
@@ -54,7 +62,7 @@ import {
   saveContact,
 } from '@/features/treasury/treasuryRegistryClient'
 import { useSessionFor } from '@/features/treasury/use-treasury-names'
-import { walletApprovalCountLabel } from '@/lib/display'
+import { shortAddress, walletApprovalCountLabel } from '@/lib/display'
 import { errorMessage } from '@/lib/errorMessage'
 import { loadGuardianEntries } from '@/lib/stellarClient'
 import {
@@ -95,6 +103,11 @@ const STATUS_TONE: Record<
  * rows are therefore the guardian names the creator saved, each read on
  * chain, and only the creator, signed in, sees them. Everyone sees the
  * threshold and a pending change to it, which are on chain.
+ *
+ * A guardian added without a name is looked for in the events of the
+ * recovery manager, and listed as "Unnamed guardian" once the ledger
+ * confirms it. Nothing is written for it until the creator names it. One
+ * the events no longer hold is named by typing its address.
  */
 export function GuardiansCard({
   writes,
@@ -113,33 +126,67 @@ export function GuardiansCard({
   const guardianContacts = contacts.filter(
     (contact) => contact.role === 'guardian'
   )
-  const addresses = guardianContacts.map((contact) => contact.address)
+  const namedAddresses = guardianContacts.map((contact) => contact.address)
   // Read even with no name to check: it also returns the ledger the pending
   // threshold change is dated from.
-  const entriesQuery = useGuardianEntries(contracts.recoveryManager, addresses)
+  const entriesQuery = useGuardianEntries(
+    contracts.recoveryManager,
+    namedAddresses
+  )
 
   const [adding, setAdding] = useState(false)
+  /** The guardian being named: a row's address, or null for one to type. */
+  const [naming, setNaming] = useState<{ address: string | null } | null>(null)
   const [removing, setRemoving] = useState<GuardianRow | null>(null)
   const [working, setWorking] = useState(false)
   const busy = working || writes.staging || writes.submitting
 
   const read = entriesQuery.data
-  const rows = guardianRows(
+  const recovery = recoveryQuery.data
+  const namedRows = guardianRows(
     contacts,
     read?.entries ?? {},
     read ?? { latestLedger: 0, readAt: 0 }
   )
-  const recovery = recoveryQuery.data
+  // The events are read only when a guardian on chain has no name, and only
+  // for the creator, signed in: without the names, every guardian found
+  // would read "Unnamed".
+  const scanQuery = useGuardianEventAddresses(
+    contracts.recoveryManager,
+    canManage &&
+      Boolean(recovery) &&
+      read !== undefined &&
+      unnamedGuardians({ count: recovery?.count ?? 0, rows: namedRows }) > 0
+  )
+  const unnamedAddresses = canManage
+    ? (scanQuery.data?.addresses ?? []).filter(
+        (address) => !namedAddresses.includes(address)
+      )
+    : []
+  const unnamedEntriesQuery = useGuardianEntries(
+    contracts.recoveryManager,
+    unnamedAddresses,
+    { enabled: unnamedAddresses.length > 0 }
+  )
+  // An address found in the events is a row only once the ledger confirms
+  // it. Its status is dated from the named guardians' read, taken within
+  // the same minute.
+  const rows = read
+    ? guardianRows(
+        contacts,
+        { ...unnamedEntriesQuery.data?.entries, ...read.entries },
+        read,
+        unnamedAddresses
+      )
+    : namedRows
+  const looking =
+    scanQuery.isLoading ||
+    (unnamedAddresses.length > 0 &&
+      (unnamedEntriesQuery.isPending || unnamedEntriesQuery.isPlaceholderData))
   const pendingRemovals = rows.filter(
     (row) => row.status.kind === 'removing'
   ).length
   const planned = rows.filter((row) => row.status.kind === 'planned').length
-  const onChain = rows.filter(
-    (row) =>
-      row.status.kind === 'active' ||
-      row.status.kind === 'activating' ||
-      row.status.kind === 'removing'
-  ).length
   // Plans need both reads: with either missing, no action is offered.
   const counts =
     recovery && read
@@ -150,14 +197,20 @@ export function GuardiansCard({
           pendingRemovals,
         }
       : null
+  // `listed` is the names kept: an unnamed row is already in the chain's
+  // count, which the same plan checks.
   const addPlan = counts
-    ? addGuardianPlan({ ...counts, listed: rows.length })
+    ? addGuardianPlan({
+        ...counts,
+        listed: rows.filter((row) => row.name !== null).length,
+      })
     : null
   // A planned guardian already has its name: the limit was checked then.
   const finishPlan = counts ? addGuardianPlan({ ...counts, listed: 0 }) : null
   const removePlan = counts ? removeGuardianPlan(counts) : null
   const suggestion = counts ? thresholdSuggestion({ ...counts, planned }) : null
-  const unlisted = recovery && read ? Math.max(0, recovery.count - onChain) : 0
+  const unlisted =
+    recovery && read ? unlistedGuardians({ count: recovery.count, rows }) : 0
   const line = recovery ? recoveryLine(recovery) : null
   const pendingThreshold = recovery?.pendingThreshold ?? null
   const thresholdStatus =
@@ -264,6 +317,38 @@ export function GuardiansCard({
     }
   }
 
+  /**
+   * Saves a name for an address that is already a guardian. It signs
+   * nothing: a fresh read decides, and an address that is not a guardian
+   * gets no name, so the list never shows one the chain did not confirm.
+   */
+  async function continueName(value: { name: string; address: string }) {
+    setWorking(true)
+    try {
+      const fresh = await queryClient.fetchQuery({
+        queryKey: memberKeys.guardianEntries(contracts.recoveryManager, [
+          value.address,
+        ]),
+        queryFn: () =>
+          loadGuardianEntries(contracts.recoveryManager, [value.address]),
+        staleTime: 0,
+      })
+      if (!canNameGuardian(fresh.entries[value.address])) {
+        toast.error(
+          'This address is not a guardian of this treasury. Nothing was saved.'
+        )
+        return
+      }
+      await saveContact(smartAccountId, { ...value, role: 'guardian' })
+      await refreshNames()
+      setNaming(null)
+    } catch (error) {
+      toast.error(errorMessage(error))
+    } finally {
+      setWorking(false)
+    }
+  }
+
   function finishRemoval(row: GuardianRow) {
     stage(
       applyGuardianRemovalOperation({ guardian: row.address, contracts }),
@@ -274,6 +359,8 @@ export function GuardiansCard({
       null,
       {
         onConfirmed: () => {
+          // An unnamed guardian has no contact to delete.
+          if (row.name === null) return
           deleteContact(smartAccountId, row.address, 'guardian')
             .then(refreshNames)
             .catch(() =>
@@ -302,7 +389,7 @@ export function GuardiansCard({
           </Button>
           <RemoveButton
             disabled={busy}
-            label={`Forget ${row.name}`}
+            label={`Forget ${guardianLabel(row)}`}
             onClick={() => void forget(row.address)}
           />
         </>
@@ -353,7 +440,7 @@ export function GuardiansCard({
     return (
       <RemoveButton
         disabled={busy || !removePlan || removePlan.blocked !== null}
-        label={`Remove ${row.name}`}
+        label={`Remove ${guardianLabel(row)}`}
         onClick={() => setRemoving(row)}
         title={removePlan?.blocked ?? undefined}
       />
@@ -368,13 +455,18 @@ export function GuardiansCard({
         'Named here, but not added to the treasury: this address cannot approve a recovery.'
       )
     }
-    if (row.status.kind === 'removing' && row.status.due) {
-      return finishRemovalBlock({
-        count: recovery?.count ?? 0,
-        threshold: recovery?.threshold ?? null,
-      })
-    }
-    return null
+    const block =
+      row.status.kind === 'removing' && row.status.due
+        ? finishRemovalBlock({
+            count: recovery?.count ?? 0,
+            threshold: recovery?.threshold ?? null,
+          })
+        : null
+    if (block) return block
+    // Its row lasts only as long as the network keeps the event.
+    return row.name === null
+      ? 'Found in the recent events of the network. Name it to keep it listed.'
+      : null
   }
 
   const addButton =
@@ -529,9 +621,18 @@ export function GuardiansCard({
                   actions={rowActions(row)}
                   address={row.address}
                   key={row.address}
-                  name={row.name}
+                  name={
+                    row.name ?? (
+                      <span className="text-muted-foreground font-medium">
+                        Unnamed guardian
+                      </span>
+                    )
+                  }
                   status={
-                    entriesQuery.isPending ? (
+                    entriesQuery.isPending ||
+                    // Named a moment ago: the read in place predates it.
+                    (row.status.kind === 'unknown' &&
+                      entriesQuery.isPlaceholderData) ? (
                       <span className="text-faint">…</span>
                     ) : (
                       <Badge variant={STATUS_TONE[row.status.kind]}>
@@ -540,9 +641,26 @@ export function GuardiansCard({
                     )
                   }
                 >
-                  {note ? (
-                    <span className="text-muted-foreground text-xs leading-normal">
-                      {note}
+                  {note || row.name === null ? (
+                    // "Name" sits with the note, not with the row actions:
+                    // the columns then line up with the named rows.
+                    <span className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                      {note ? (
+                        <span className="text-muted-foreground text-xs leading-normal">
+                          {note}
+                        </span>
+                      ) : null}
+                      {row.name === null ? (
+                        <Button
+                          aria-label={`Name ${guardianLabel(row)}`}
+                          disabled={busy}
+                          onClick={() => setNaming({ address: row.address })}
+                          size="sm"
+                          variant="outline"
+                        >
+                          Name
+                        </Button>
+                      ) : null}
                     </span>
                   ) : null}
                 </MemberRow>
@@ -565,11 +683,32 @@ export function GuardiansCard({
       )}
 
       {canManage && unlisted > 0 ? (
-        <MemberNote>
-          {unlisted === 1
-            ? '1 guardian is not listed here: it was added without a name.'
-            : `${unlisted} guardians are not listed here: they were added without a name.`}
-        </MemberNote>
+        looking ? (
+          <MemberNote>Looking for guardians added without a name…</MemberNote>
+        ) : (
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+            <span className="flex-[1_1_260px]">
+              <MemberNote>
+                {unlistedLine(
+                  unlisted,
+                  scanQuery.isError
+                    ? 'failed'
+                    : scanQuery.data?.truncated
+                      ? 'truncated'
+                      : 'complete'
+                )}
+              </MemberNote>
+            </span>
+            <Button
+              disabled={busy}
+              onClick={() => setNaming({ address: null })}
+              size="sm"
+              variant="outline"
+            >
+              Name a guardian
+            </Button>
+          </div>
+        )
       ) : null}
 
       <AddMemberDialog
@@ -583,9 +722,17 @@ export function GuardiansCard({
         title="Add a guardian"
         validate={(draft) =>
           validateMemberDraft(draft, {
-            taken: addresses,
+            taken: namedAddresses,
             takenMessage: 'This address is already in the list.',
             refusals: {
+              ...Object.fromEntries(
+                rows
+                  .filter((row) => row.name === null)
+                  .map((row) => [
+                    row.address,
+                    'This address is already a guardian.',
+                  ])
+              ),
               [record.ownerAddress]: "Your own wallet can't be its guardian.",
             },
           })
@@ -599,6 +746,30 @@ export function GuardiansCard({
             </span>
           </InfoNote>
         ) : null}
+      </AddMemberDialog>
+
+      <AddMemberDialog
+        address={naming?.address ?? undefined}
+        busy={busy}
+        description="Enter a name for this guardian, then save it."
+        onCancel={() => setNaming(null)}
+        onContinue={(value) => void continueName(value)}
+        open={naming !== null}
+        submitLabel="Save name"
+        title="Name a guardian"
+        validate={(draft) =>
+          validateMemberDraft(draft, {
+            taken: namedAddresses,
+            takenMessage: 'This address already has a name.',
+          })
+        }
+      >
+        <InfoNote>
+          <span>
+            The address must already be a guardian of this treasury. Saving its
+            name asks for no wallet approval.
+          </span>
+        </InfoNote>
       </AddMemberDialog>
 
       <RemoveMemberDialog
@@ -624,7 +795,7 @@ export function GuardiansCard({
           )
         }}
         open={removing !== null}
-        title={`Remove ${removing?.name ?? 'this guardian'}?`}
+        title={`Remove ${removing ? guardianLabel(removing) : 'this guardian'}?`}
       >
         <span>
           Takes effect in about 24 hours. You can cancel until then.
@@ -633,6 +804,11 @@ export function GuardiansCard({
       </RemoveMemberDialog>
     </MemberCard>
   )
+}
+
+/** A guardian's name, or its short address when it has none. */
+function guardianLabel(row: GuardianRow): string {
+  return row.name ?? shortAddress(row.address)
 }
 
 /** "1 approval", "2 approvals". */

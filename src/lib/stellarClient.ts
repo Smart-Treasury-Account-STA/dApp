@@ -62,7 +62,10 @@ import {
 import { decodeContextRule } from '@/lib/contextRules'
 import type { ContractSet } from '@/lib/env'
 import { errorMessage } from '@/lib/errorMessage'
+import { scanEvents } from '@/lib/eventScan'
 import { describeSimulationFailure } from '@/lib/format'
+import { collectGuardianAddresses } from '@/lib/guardianEvents'
+import type { GuardianEvent } from '@/lib/guardianEvents'
 import { guardianEntries, guardianLedgerKeys } from '@/lib/guardianLedger'
 import type { GuardianEntry } from '@/lib/guardianLedger'
 import type { LedgerClock } from '@/lib/ledgerClock'
@@ -865,6 +868,45 @@ export async function loadGuardianEntries(
   }
 }
 
+/**
+ * The addresses `add_guardian` announced on this recovery manager, as far
+ * back as the RPC still keeps its events (see `guardianEvents.ts`).
+ *
+ * They are candidates, never guardians: an address may have been removed
+ * since, so the caller reads each one with `loadGuardianEntries` before
+ * listing it. `truncated` says the scan stopped at its page limit, so the
+ * addresses may be only a part of those in the window.
+ */
+export async function loadGuardianEventAddresses(
+  recoveryManagerId: string
+): Promise<{ addresses: string[]; truncated: boolean }> {
+  const server = getServer()
+  const health = await server.getHealth()
+  const filters = [
+    { type: 'contract' as const, contractIds: [recoveryManagerId] },
+  ]
+
+  const { events, truncated } = await scanEvents<GuardianEvent>(
+    async (cursor) => {
+      const response = await server.getEvents(
+        cursor
+          ? { filters, limit: 200, cursor }
+          : { filters, limit: 200, startLedger: health.oldestLedger }
+      )
+      return {
+        events: response.events.map((event) => ({
+          topics: decodeEventTopics(event.topic),
+        })),
+        cursor: response.cursor,
+        latestLedger: response.latestLedger,
+      }
+    },
+    { latestLedger: health.latestLedger }
+  )
+
+  return { addresses: collectGuardianAddresses(events), truncated }
+}
+
 /** The most keys one `getLedgerEntries` call accepts. */
 const MAX_LEDGER_KEYS = 200
 
@@ -1246,18 +1288,6 @@ export async function loadScheduledIntent(
   return toScheduledIntentRecord(intentId, intent)
 }
 
-/** The ledger a `getEvents` cursor has reached — its leading TOID's high 32
- * bits. Paging stops on this rather than on an empty page: RPC scans a bounded
- * slice per request and returns an empty page with a cursor whenever that
- * slice held no matching event, which happens routinely mid-scan. */
-function cursorLedger(cursor: string): number {
-  try {
-    return Number(BigInt(cursor.split('-')[0]) >> 32n)
-  } catch {
-    return Number.MAX_SAFE_INTEGER
-  }
-}
-
 function decodeEventTopics(topics: xdr.ScVal[]): unknown[] {
   return topics.map((topic) => {
     try {
@@ -1267,11 +1297,6 @@ function decodeEventTopics(topics: xdr.ScVal[]): unknown[] {
     }
   })
 }
-
-/** Hard stop on a scan that would otherwise walk the whole retention window
- * one bounded slice at a time. 60 pages covers the testnet window in practice;
- * hitting it truncates the list rather than hanging the panel. */
-const MAX_EVENT_PAGES = 60
 
 /**
  * Every scheduled payment this treasury's registry still has events for,
@@ -1306,27 +1331,23 @@ export async function loadScheduledIntents(
     { type: 'contract' as const, contractIds: [contracts.intentRegistry] },
   ]
 
-  const events: IntentEvent[] = []
-  let latestLedger = health.latestLedger
-  let cursor: string | undefined
-  let truncated = false
-
-  for (let page = 0; page < MAX_EVENT_PAGES; page += 1) {
-    const response = await server.getEvents(
-      cursor
-        ? { filters, limit: 200, cursor }
-        : { filters, limit: 200, startLedger: health.oldestLedger }
-    )
-
-    latestLedger = response.latestLedger ?? latestLedger
-    for (const event of response.events) {
-      events.push({ topics: decodeEventTopics(event.topic) })
-    }
-
-    if (!response.cursor || cursorLedger(response.cursor) >= latestLedger) break
-    cursor = response.cursor
-    truncated = page === MAX_EVENT_PAGES - 1
-  }
+  const { events, latestLedger, truncated } = await scanEvents<IntentEvent>(
+    async (cursor) => {
+      const response = await server.getEvents(
+        cursor
+          ? { filters, limit: 200, cursor }
+          : { filters, limit: 200, startLedger: health.oldestLedger }
+      )
+      return {
+        events: response.events.map((event) => ({
+          topics: decodeEventTopics(event.topic),
+        })),
+        cursor: response.cursor,
+        latestLedger: response.latestLedger,
+      }
+    },
+    { latestLedger: health.latestLedger }
+  )
 
   const intents = await Promise.all(
     collectIntentIds(events).map(async (intentId) => {

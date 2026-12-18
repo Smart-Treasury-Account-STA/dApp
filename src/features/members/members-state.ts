@@ -59,30 +59,104 @@ export type GuardianStatus =
 
 export type GuardianRow = {
   address: string
-  name: string
+  /** Null for a guardian found on chain that has no name here. */
+  name: string | null
   status: GuardianStatus
 }
 
 /**
- * The guardian list: one row per guardian name, with what the ledger holds
- * for its address. A guardian added outside this app has no name and no row;
- * `recovery.count` minus the rows on chain says how many those are.
+ * The guardian list. First one row per guardian name, with what the ledger
+ * holds for its address. Then one unnamed row per address in `discovered`,
+ * the addresses `add_guardian` announced (`guardianEvents.ts`), but only
+ * those the ledger read found to be guardians: an event says an address was
+ * added once, never that it still is one.
+ *
+ * A guardian with no name whose event the RPC no longer keeps has no row;
+ * `unlistedGuardians` says how many those are.
  */
 export function guardianRows(
   contacts: readonly TreasuryContact[],
   entries: Readonly<Record<string, GuardianEntry>>,
-  read: LedgerRead
+  read: LedgerRead,
+  discovered: readonly string[] = []
 ): GuardianRow[] {
-  return contacts
-    .filter((contact) => contact.role === 'guardian')
-    .map((contact) => {
-      const entry = entries[contact.address]
-      return {
-        address: contact.address,
-        name: contact.name,
-        status: guardianStatus(entry, read),
-      }
-    })
+  const named = contacts.filter((contact) => contact.role === 'guardian')
+  const listed = new Set(named.map((contact) => contact.address))
+  const rows: GuardianRow[] = named.map((contact) => ({
+    address: contact.address,
+    name: contact.name,
+    status: guardianStatus(entries[contact.address], read),
+  }))
+  for (const address of discovered) {
+    if (listed.has(address)) continue
+    listed.add(address)
+    const entry = entries[address]
+    // Unread, or not a guardian: nothing on chain vouches for a row.
+    if (entry === undefined || entry.activatesAt === null) continue
+    rows.push({ address, name: null, status: guardianStatus(entry, read) })
+  }
+  return rows
+}
+
+function isOnChain(row: GuardianRow): boolean {
+  return (
+    row.status.kind === 'active' ||
+    row.status.kind === 'activating' ||
+    row.status.kind === 'removing'
+  )
+}
+
+/**
+ * How many guardians on chain have no row: `GuardianCount` minus the rows
+ * the ledger confirmed, named or not. A planned name is not on chain and is
+ * not subtracted.
+ */
+export function unlistedGuardians({
+  count,
+  rows,
+}: {
+  count: number
+  rows: readonly GuardianRow[]
+}): number {
+  return Math.max(0, count - rows.filter(isOnChain).length)
+}
+
+/**
+ * How many guardians on chain have no name, whether the events found them
+ * or not. Above 0, the events are worth reading.
+ */
+export function unnamedGuardians({
+  count,
+  rows,
+}: {
+  count: number
+  rows: readonly GuardianRow[]
+}): number {
+  return Math.max(
+    0,
+    count - rows.filter((row) => row.name !== null && isOnChain(row)).length
+  )
+}
+
+/** How the event scan ended: fully read, cut at its page limit, or failed. */
+export type GuardianScan = 'complete' | 'truncated' | 'failed'
+
+/**
+ * The line for the guardians that still have no row. It never passes a scan
+ * that was cut short, or that failed, off as complete: "too long ago" is
+ * said only when every event the network keeps was read.
+ */
+export function unlistedLine(unlisted: number, scan: GuardianScan): string {
+  const one = unlisted === 1
+  const why =
+    scan === 'failed'
+      ? 'and the recent events of the network could not be read'
+      : scan === 'truncated'
+        ? 'and not every recent event of the network could be read'
+        : 'too long ago to be found on the network'
+  return one
+    ? `1 guardian is not listed here: it was added without a name, ${why}. Name it with its address to list it.`
+    : `${unlisted} guardians are not listed here: they were added without a name, ${why}. Name them with their addresses to list them.`
 }
 
 function guardianStatus(
@@ -471,6 +545,16 @@ export function thresholdChangeStatus(
  */
 export function canForgetGuardian(entry: GuardianEntry | undefined): boolean {
   return entry !== undefined && entry.activatesAt === null
+}
+
+/**
+ * Whether a name may be saved for an address without a write on chain: only
+ * when a fresh read found it to be a guardian, one whose removal is
+ * scheduled included. An unread address gets no name: the list would then
+ * show a guardian the chain never confirmed.
+ */
+export function canNameGuardian(entry: GuardianEntry | undefined): boolean {
+  return entry !== undefined && entry.activatesAt !== null
 }
 
 export function canForgetBeneficiary(allowed: boolean | undefined): boolean {
