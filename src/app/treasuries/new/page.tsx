@@ -76,7 +76,11 @@ export default function NewTreasuryPage() {
           <span className="text-foreground">Create treasury</span>
         </nav>
 
-        <PageHeading>Create treasury</PageHeading>
+        {/* The wizard draws the title itself, in the column that stays in
+            view with its steps. */}
+        {state.kind === 'wizard' ? null : (
+          <PageHeading>Create treasury</PageHeading>
+        )}
 
         {state.kind === 'connect' ? (
           <section className={panelClass}>
