@@ -373,12 +373,52 @@ export function GuardiansCard({
     )
   }
 
+  /** The row's icon button: forget a planned name, or remove a guardian. */
   function rowActions(row: GuardianRow) {
     if (!canManage) return null
     const { status } = row
     if (status.kind === 'planned') {
       return (
-        <>
+        <RemoveButton
+          disabled={busy}
+          label={`Forget ${guardianLabel(row)}`}
+          onClick={() => void forget(row.address)}
+        />
+      )
+    }
+    if (status.kind === 'removing' || status.kind === 'unknown') return null
+    return (
+      <RemoveButton
+        disabled={busy || !removePlan || removePlan.blocked !== null}
+        label={`Remove ${guardianLabel(row)}`}
+        onClick={() => setRemoving(row)}
+        title={removePlan?.blocked ?? undefined}
+      />
+    )
+  }
+
+  /** What is left to do on the row, as text buttons under it: null when
+   * there is nothing, so the row keeps no empty line. */
+  function rowSteps(row: GuardianRow) {
+    if (!canManage) return null
+    const { status } = row
+    if (
+      status.kind !== 'planned' &&
+      status.kind !== 'removing' &&
+      row.name !== null
+    ) {
+      return null
+    }
+    const removalBlock =
+      status.kind === 'removing' && status.due
+        ? finishRemovalBlock({
+            count: recovery?.count ?? 0,
+            threshold: recovery?.threshold ?? null,
+          })
+        : null
+    return (
+      <>
+        {status.kind === 'planned' ? (
           <Button
             disabled={busy || !finishPlan || finishPlan.blocked !== null}
             onClick={() => finishPlan && stageAdd(row.address, finishPlan)}
@@ -387,32 +427,17 @@ export function GuardiansCard({
           >
             Finish adding
           </Button>
-          <RemoveButton
-            disabled={busy}
-            label={`Forget ${guardianLabel(row)}`}
-            onClick={() => void forget(row.address)}
-          />
-        </>
-      )
-    }
-    if (status.kind === 'removing') {
-      const block = status.due
-        ? finishRemovalBlock({
-            count: recovery?.count ?? 0,
-            threshold: recovery?.threshold ?? null,
-          })
-        : null
-      return (
-        <>
-          {status.due ? (
-            <Button
-              disabled={busy || block !== null}
-              onClick={() => finishRemoval(row)}
-              size="sm"
-            >
-              Finish removal
-            </Button>
-          ) : null}
+        ) : null}
+        {status.kind === 'removing' && status.due ? (
+          <Button
+            disabled={busy || removalBlock !== null}
+            onClick={() => finishRemoval(row)}
+            size="sm"
+          >
+            Finish removal
+          </Button>
+        ) : null}
+        {status.kind === 'removing' ? (
           <Button
             disabled={busy}
             onClick={() =>
@@ -433,17 +458,19 @@ export function GuardiansCard({
           >
             Cancel removal
           </Button>
-        </>
-      )
-    }
-    if (status.kind === 'unknown') return null
-    return (
-      <RemoveButton
-        disabled={busy || !removePlan || removePlan.blocked !== null}
-        label={`Remove ${guardianLabel(row)}`}
-        onClick={() => setRemoving(row)}
-        title={removePlan?.blocked ?? undefined}
-      />
+        ) : null}
+        {row.name === null ? (
+          <Button
+            aria-label={`Name ${guardianLabel(row)}`}
+            disabled={busy}
+            onClick={() => setNaming({ address: row.address })}
+            size="sm"
+            variant="outline"
+          >
+            Name
+          </Button>
+        ) : null}
+      </>
     )
   }
 
@@ -619,6 +646,7 @@ export function GuardiansCard({
               return (
                 <MemberRow
                   actions={rowActions(row)}
+                  steps={rowSteps(row)}
                   address={row.address}
                   key={row.address}
                   name={
@@ -641,26 +669,9 @@ export function GuardiansCard({
                     )
                   }
                 >
-                  {note || row.name === null ? (
-                    // "Name" sits with the note, not with the row actions:
-                    // the columns then line up with the named rows.
-                    <span className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-                      {note ? (
-                        <span className="text-muted-foreground text-xs leading-normal">
-                          {note}
-                        </span>
-                      ) : null}
-                      {row.name === null ? (
-                        <Button
-                          aria-label={`Name ${guardianLabel(row)}`}
-                          disabled={busy}
-                          onClick={() => setNaming({ address: row.address })}
-                          size="sm"
-                          variant="outline"
-                        >
-                          Name
-                        </Button>
-                      ) : null}
+                  {note ? (
+                    <span className="text-muted-foreground text-xs leading-normal">
+                      {note}
                     </span>
                   ) : null}
                 </MemberRow>

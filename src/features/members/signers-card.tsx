@@ -296,27 +296,27 @@ export function SignersCard({
           {planned.map((signer) => (
             <MemberRow
               actions={
-                <>
-                  {canWrite ? (
-                    <Button
-                      disabled={busy || !targetRule}
-                      onClick={() => stageAdd(signer.address)}
-                      size="sm"
-                      variant="outline"
-                    >
-                      Finish adding
-                    </Button>
-                  ) : null}
-                  <RemoveButton
-                    disabled={busy}
-                    label={`Forget ${signer.name}`}
-                    onClick={() => void forget(signer.address)}
-                  />
-                </>
+                <RemoveButton
+                  disabled={busy}
+                  label={`Forget ${signer.name}`}
+                  onClick={() => void forget(signer.address)}
+                />
               }
               address={signer.address}
               key={`planned:${signer.address}`}
               name={signer.name}
+              steps={
+                canWrite ? (
+                  <Button
+                    disabled={busy || !targetRule}
+                    onClick={() => stageAdd(signer.address)}
+                    size="sm"
+                    variant="outline"
+                  >
+                    Finish adding
+                  </Button>
+                ) : null
+              }
             >
               <span className="text-muted-foreground text-xs leading-normal">
                 Named here, but not a signer: this address cannot approve

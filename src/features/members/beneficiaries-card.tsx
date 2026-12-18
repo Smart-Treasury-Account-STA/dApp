@@ -221,26 +221,28 @@ export function BeneficiariesCard({
                       onClick={() => setRemoving(row)}
                     />
                   ) : row.status === 'not-allowed' ? (
-                    <>
-                      <Button
-                        disabled={busy}
-                        onClick={() => stageAllow(row.address)}
-                        size="sm"
-                        variant="outline"
-                      >
-                        Finish adding
-                      </Button>
-                      <RemoveButton
-                        disabled={busy}
-                        label={`Forget ${row.name}`}
-                        onClick={() => void forget(row.address)}
-                      />
-                    </>
+                    <RemoveButton
+                      disabled={busy}
+                      label={`Forget ${row.name}`}
+                      onClick={() => void forget(row.address)}
+                    />
                   ) : null
                 }
                 address={row.address}
                 key={row.address}
                 name={row.name}
+                steps={
+                  row.status === 'not-allowed' ? (
+                    <Button
+                      disabled={busy}
+                      onClick={() => stageAllow(row.address)}
+                      size="sm"
+                      variant="outline"
+                    >
+                      Finish adding
+                    </Button>
+                  ) : null
+                }
               >
                 {row.status === 'not-allowed' ? (
                   <span className="text-muted-foreground text-xs leading-normal">

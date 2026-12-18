@@ -85,8 +85,11 @@ export function MemberRow({
   children,
   name,
   status,
+  steps,
   tag,
 }: {
+  /** The row's icon button, in a cell as wide as one: a wider action goes
+   * in `steps`, or this row's columns leave the line of the others. */
   actions?: ReactNode
   /** Shown short; the full address is its title. Null for a signer with no
    * address (a passkey). */
@@ -96,29 +99,47 @@ export function MemberRow({
   name: ReactNode
   /** The third column, when the list has one. */
   status?: ReactNode
+  /** Text buttons for what is left to do on this member ("Finish adding",
+   * "Cancel removal"). They sit under the row, after its line. */
+  steps?: ReactNode
   tag?: ReactNode
 }) {
   return (
     <div className="border-muted flex flex-col gap-2 border-b px-4 py-3.5 last:border-b-0">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <span className="flex flex-[1_1_180px] items-center gap-2.5 text-sm font-semibold">
-          <span className="min-w-0 break-words">{name}</span>
-          {tag}
-        </span>
-        <span
-          className="text-muted-foreground flex-[1_1_140px] font-mono text-[13px]"
-          title={address ?? undefined}
+      {/* The columns wrap among themselves on a narrow screen; the icon
+          button keeps its cell at the end of the first line. */}
+      <div className="flex items-start gap-4">
+        <div
+          className={cn(
+            'flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-2',
+            // As tall as the icon button, so the text sits level with it.
+            actions ? 'min-h-9' : null
+          )}
         >
-          {address ? shortened(address) : '—'}
-        </span>
-        {status !== undefined ? (
-          <span className="flex-[1_1_140px] text-[13px]">{status}</span>
-        ) : null}
-        <span className="flex min-w-9 shrink-0 items-center justify-end gap-2">
+          <span className="flex flex-[1_1_180px] items-center gap-2.5 text-sm font-semibold">
+            <span className="min-w-0 break-words">{name}</span>
+            {tag}
+          </span>
+          <span
+            className="text-muted-foreground flex-[1_1_140px] font-mono text-[13px]"
+            title={address ?? undefined}
+          >
+            {address ? shortened(address) : '—'}
+          </span>
+          {status !== undefined ? (
+            <span className="flex-[1_1_140px] text-[13px]">{status}</span>
+          ) : null}
+        </div>
+        <span className="flex w-9 shrink-0 items-center justify-end">
           {actions}
         </span>
       </div>
-      {children}
+      {children || steps ? (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+          {children}
+          {steps}
+        </div>
+      ) : null}
     </div>
   )
 }
