@@ -1,20 +1,55 @@
 import { type CreateDraft, readDraft } from './draft'
-import { type CreateTreasuryForm, createTreasurySchema } from './form'
+import {
+  type CreateTreasuryForm,
+  type CreateTreasuryFormInput,
+  createTreasurySchema,
+} from './form'
 
 /**
  * Pure decisions of the create-treasury wizard, kept out of the components so
  * they can be tested without a DOM.
  */
 
+/** Which optional steps were left with "Skip for now". */
+export type Skipped = { guardians: boolean; limits: boolean }
+
 /**
- * The form the treasury is created from. Skipping guardians keeps the rows in
- * form state (so Back restores them) but creates with none.
+ * The form the treasury is created from. Skipping guardians or limits keeps
+ * what was typed in form state (so Back restores it) but creates with none.
+ * `values` are the fields as they stand, where `limits` may be absent.
  */
 export function effectiveForm(
-  values: CreateTreasuryForm,
-  skipGuardians: boolean
+  values: CreateTreasuryFormInput,
+  skip: Skipped
 ): CreateTreasuryForm {
-  return { ...values, guardians: skipGuardians ? [] : values.guardians }
+  return {
+    ...values,
+    guardians: skip.guardians ? [] : values.guardians,
+    limits: skip.limits ? [] : (values.limits ?? []),
+  }
+}
+
+type Limit = CreateTreasuryForm['limits'][number]
+
+/**
+ * `limits` after one token's amount field changed. `units` is what the field
+ * holds in base units, or '' when it holds no amount: the token then has no
+ * limit and leaves the list. Rows keep the order of `tokenOrder`, so the
+ * list reads the same whatever order the fields were filled in.
+ */
+export function withLimit(
+  limits: readonly Limit[] | undefined,
+  asset: string,
+  units: string,
+  tokenOrder: readonly string[]
+): Limit[] {
+  const next = (limits ?? []).filter((limit) => limit.asset !== asset)
+  if (units !== '') next.push({ asset, maxSingleTransfer: units })
+  const place = (limit: Limit) => {
+    const index = tokenOrder.indexOf(limit.asset)
+    return index === -1 ? tokenOrder.length : index
+  }
+  return next.sort((a, b) => place(a) - place(b))
 }
 
 /**
@@ -29,17 +64,19 @@ export function formDraft({
   network,
   owner,
   skipGuardians,
+  skipLimits,
   values,
 }: {
   existing: CreateDraft | null
   network: string
   owner: string
   skipGuardians: boolean
-  values: CreateTreasuryForm
+  skipLimits: boolean
+  values: CreateTreasuryFormInput
 }): CreateDraft | null {
   if (existing?.deploy || existing?.deployed) return null
   const parsed = createTreasurySchema.safeParse(
-    effectiveForm(values, skipGuardians)
+    effectiveForm(values, { guardians: skipGuardians, limits: skipLimits })
   )
   if (!parsed.success) return null
   return { v: 1, owner, network, form: parsed.data }
@@ -120,6 +157,11 @@ export function pageState({
 /** Continue on Guardians: no rows behaves like Skip, rows get validated. */
 export function guardiansContinue(rowCount: number): 'skip' | 'validate' {
   return rowCount === 0 ? 'skip' : 'validate'
+}
+
+/** Continue on Payment limits: no limit behaves like Skip, any gets validated. */
+export function limitsContinue(limitCount: number): 'skip' | 'validate' {
+  return limitCount === 0 ? 'skip' : 'validate'
 }
 
 /**

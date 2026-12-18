@@ -13,27 +13,32 @@ import { CreateRunner } from './create-runner'
 import { type CreateDraft, draftKey, readDraft, writeDraft } from './draft'
 import {
   type CreateTreasuryForm,
+  type CreateTreasuryFormInput,
   STEP_FIELDS,
   makeCreateTreasurySchema,
 } from './form'
 import { GuardiansStep } from './guardians-step'
+import { LimitsStep } from './limits-step'
 import { NameStep } from './name-step'
 import { ReviewStep } from './review-step'
 import { Stepper, type WizardStep } from './stepper'
 import {
+  type Skipped,
   draftForCreate,
   effectiveForm,
   formDraft,
   guardiansContinue,
+  limitsContinue,
 } from './wizard-state'
 
-const EMPTY_FORM: CreateTreasuryForm = { name: '', guardians: [] }
+const EMPTY_FORM: CreateTreasuryForm = { name: '', guardians: [], limits: [] }
 
 /**
- * The create-treasury wizard: Name, Guardians, Review, then the approval
- * runner. It owns the form and the step; every step change stores the form
- * as a local draft. Entering the runner stores the effective form (no
- * guardians when skipped), and from then on the draft is the runner's source.
+ * The create-treasury wizard: Name, Guardians, Payment limits, Review, then
+ * the approval runner. It owns the form and the step; every step change
+ * stores the form as a local draft. Entering the runner stores the effective
+ * form (no guardians or no limits when skipped), and from then on the draft
+ * is the runner's source.
  *
  * Rendered only with a connected wallet, and keyed by its address so a
  * wallet switch starts over.
@@ -48,30 +53,35 @@ export function CreateWizard({
   const key = draftKey(NETWORK.id, owner)
 
   const [step, setStep] = useState<WizardStep>('name')
-  const [skipGuardians, setSkipGuardians] = useState(false)
+  const [skipped, setSkipped] = useState<Skipped>({
+    guardians: false,
+    limits: false,
+  })
   const [runnerDraft, setRunnerDraft] = useState<CreateDraft | null>(null)
   const [createError, setCreateError] = useState<string | null>(null)
   const schema = useMemo(() => makeCreateTreasurySchema(owner), [owner])
 
-  const form = useForm<CreateTreasuryForm>({
+  const form = useForm<CreateTreasuryFormInput, unknown, CreateTreasuryForm>({
     resolver: zodResolver(schema),
     mode: 'onTouched',
     defaultValues: initialForm ?? EMPTY_FORM,
   })
 
-  function persist(skip: boolean) {
+  function persist(skip: Skipped) {
     const draft = formDraft({
       existing: readDraft(window.localStorage, key),
       network: NETWORK.id,
       owner,
-      skipGuardians: skip,
+      skipGuardians: skip.guardians,
+      skipLimits: skip.limits,
       values: form.getValues(),
     })
     if (draft) writeDraft(window.localStorage, key, draft)
   }
 
-  function goTo(next: WizardStep, skip = skipGuardians) {
+  function goTo(next: WizardStep, skip: Skipped = skipped) {
     persist(skip)
+    setSkipped(skip)
     setCreateError(null)
     setStep(next)
   }
@@ -80,23 +90,35 @@ export function CreateWizard({
     if (await form.trigger(STEP_FIELDS.name)) goTo('guardians')
   }
 
-  function skip() {
-    setSkipGuardians(true)
-    goTo('review', true)
+  function leaveGuardians(skip: boolean) {
+    goTo('limits', { ...skipped, guardians: skip })
   }
 
   async function continueGuardians() {
     if (guardiansContinue(form.getValues('guardians').length) === 'skip') {
-      skip()
+      leaveGuardians(true)
       return
     }
     if (!(await form.trigger(STEP_FIELDS.guardians))) return
-    setSkipGuardians(false)
-    goTo('review', false)
+    leaveGuardians(false)
+  }
+
+  function leaveLimits(skip: boolean) {
+    goTo('review', { ...skipped, limits: skip })
+  }
+
+  async function continueLimits() {
+    const count = (form.getValues('limits') ?? []).length
+    if (limitsContinue(count) === 'skip') {
+      leaveLimits(true)
+      return
+    }
+    if (!(await form.trigger(STEP_FIELDS.limits))) return
+    leaveLimits(false)
   }
 
   function create() {
-    const effective = effectiveForm(form.getValues(), skipGuardians)
+    const effective = effectiveForm(form.getValues(), skipped)
     const parsed = schema.safeParse(effective)
     if (!parsed.success) {
       setCreateError(
@@ -120,7 +142,7 @@ export function CreateWizard({
   // Review shows exactly what is stored and signed: the parsed values.
   const reviewParse =
     step === 'review'
-      ? schema.safeParse(effectiveForm(form.getValues(), skipGuardians))
+      ? schema.safeParse(effectiveForm(form.getValues(), skipped))
       : null
 
   return (
@@ -134,14 +156,21 @@ export function CreateWizard({
             form={form}
             onBack={() => goTo('name')}
             onContinue={() => void continueGuardians()}
-            onSkip={skip}
+            onSkip={() => leaveGuardians(true)}
+          />
+        ) : step === 'limits' ? (
+          <LimitsStep
+            form={form}
+            onBack={() => goTo('guardians')}
+            onContinue={() => void continueLimits()}
+            onSkip={() => leaveLimits(true)}
           />
         ) : step === 'review' ? (
           reviewParse?.success ? (
             <ReviewStep
               createError={createError}
               form={reviewParse.data}
-              onBack={() => goTo('guardians')}
+              onBack={() => goTo('limits')}
               onCreate={create}
               owner={owner}
             />

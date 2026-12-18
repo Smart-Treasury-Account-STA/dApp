@@ -91,7 +91,7 @@ export function readDraft(
       v: 1,
       owner: data.owner,
       network: data.network,
-      form: form.success ? form.data : { name: '', guardians: [] },
+      form: form.success ? form.data : { name: '', guardians: [], limits: [] },
     }
     if (!form.success) draft.formInvalid = true
     if (data.deploy !== undefined) draft.deploy = data.deploy

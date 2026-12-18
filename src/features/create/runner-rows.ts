@@ -1,5 +1,12 @@
-import { approvalSteps } from './approvals'
+import type { PolicyOperation } from '@/lib/operationRule'
+
+import { PAYMENT_OPERATIONS, approvalSteps } from './approvals'
 import type { RunnerState, RunnerTask } from './runner'
+
+const OPERATION_TITLES: Record<PolicyOperation, string> = {
+  transfer: 'Enable payments · transfers',
+  split: 'Enable payments · splits',
+}
 
 export type RowStatus =
   | 'pending'
@@ -22,21 +29,25 @@ export type RunnerRow = {
 }
 
 /**
- * The progress list of step 4. "Save treasury details" is one row for the
+ * The progress list of the Create step. "Save treasury details" is one row for the
  * register and details tasks (neither prompts the wallet). `n` counts only
  * the rows that prompt the wallet; a prompting row's `i` is its place among
- * them, so done rows read "Approved i of n" in order.
+ * them, so done rows read "Approved i of n" in order. A guardian or a token
+ * the maps do not know is named by its address.
  */
 export function runnerRows(
   state: RunnerState,
   treasuryName: string,
-  guardianNames: Record<string, string>
+  guardianNames: Record<string, string>,
+  tokenSymbols: Record<string, string>
 ): RunnerRow[] {
   const byId = (id: string) => state.tasks.find((t) => t.id === id)
   const guardians = state.tasks.filter((t) => t.id.startsWith('guardian:'))
+  const limits = state.tasks.filter((t) => t.id.startsWith('limit:'))
   const total = approvalSteps({
     needsSession: byId('session') !== undefined,
     guardianCount: guardians.length,
+    limitCount: limits.length,
   }).total
 
   // After a stop nothing is in progress any more: the row that was is stopped.
@@ -90,8 +101,56 @@ export function runnerRows(
         confirm
       )
     }),
+    ...PAYMENT_OPERATIONS.map((operation) =>
+      prompting(
+        `operation:${operation}`,
+        OPERATION_TITLES[operation],
+        byId(`operation:${operation}`),
+        confirm
+      )
+    ),
+    ...limits.map((task) => {
+      const asset = task.id.slice('limit:'.length)
+      return prompting(
+        task.id,
+        `Set the ${tokenSymbols[asset] ?? asset} limit`,
+        task,
+        confirm
+      )
+    }),
   ]
   return rows.filter((row): row is RunnerRow => row !== null)
+}
+
+/** What is still to approve once the treasury exists. */
+export type PendingAfterCreation = { guardians: boolean; limits: boolean }
+
+export function pendingAfterCreation(state: RunnerState): PendingAfterCreation {
+  const pending = (prefix: string) =>
+    state.tasks.some((t) => t.id.startsWith(prefix) && t.status !== 'done')
+  return {
+    guardians: pending('guardian:'),
+    limits: pending('operation:') || pending('limit:'),
+  }
+}
+
+/**
+ * Where to finish what the runner has not approved yet, for someone who
+ * leaves the page: guardians from the banner on the treasury, payments and
+ * limits from its Security page. Null when nothing is left.
+ */
+export function finishLaterNote(pending: PendingAfterCreation): string | null {
+  const lead = 'Closed the page by mistake? Your treasury already exists.'
+  if (pending.guardians && pending.limits) {
+    return `${lead} Finish adding guardians from the banner on your treasury, then enable payments and set the limits on its Security page.`
+  }
+  if (pending.guardians) {
+    return `${lead} Finish adding guardians from the banner on your treasury.`
+  }
+  if (pending.limits) {
+    return `${lead} Enable payments and set the limits on its Security page.`
+  }
+  return null
 }
 
 function saveRow(

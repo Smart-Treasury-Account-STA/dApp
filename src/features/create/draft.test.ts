@@ -34,7 +34,11 @@ const base: CreateDraft = {
   v: 1,
   owner: 'GOWNER',
   network: 'testnet',
-  form: { name: 'Ops', guardians: [{ name: 'Ann', address: G1 }] },
+  form: {
+    name: 'Ops',
+    guardians: [{ name: 'Ann', address: G1 }],
+    limits: [],
+  },
 }
 
 function readRaw(value: unknown) {
@@ -135,6 +139,26 @@ describe('a stored form that no longer parses', () => {
 
   it('does not mark a draft whose form parses', () => {
     expect(readRaw({ ...base, deploy })?.formInvalid).toBeUndefined()
+  })
+
+  it('reads a draft stored before payment limits existed, hash included', () => {
+    const stored = {
+      ...base,
+      form: { name: 'Ops', guardians: [{ name: 'Ann', address: G1 }] },
+      deploy,
+    }
+    const draft = readRaw(stored)
+    expect(draft?.formInvalid).toBeUndefined()
+    expect(draft?.deploy).toEqual(deploy)
+    expect(draft?.form).toEqual({ ...stored.form, limits: [] })
+  })
+
+  it('gives the placeholder form of an unreadable draft no limits', () => {
+    expect(readRaw({ ...base, form: badForm, deploy })?.form).toEqual({
+      name: '',
+      guardians: [],
+      limits: [],
+    })
   })
 })
 

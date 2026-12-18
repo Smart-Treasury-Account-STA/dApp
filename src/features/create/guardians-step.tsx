@@ -1,14 +1,14 @@
 'use client'
 
 import { Info, Plus, Trash2 } from 'lucide-react'
-import { type UseFormReturn, useFieldArray } from 'react-hook-form'
+import { useFieldArray } from 'react-hook-form'
 
 import { Button } from '@/components/ui/button'
 import { Field, FieldError, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { MAX_GUARDIANS, guardianThreshold } from '@/lib/guardians'
 
-import type { CreateTreasuryForm } from './form'
+import type { CreateFormApi } from './form'
 
 const ADD_LABELS = [
   'Add a guardian',
@@ -23,14 +23,14 @@ const SKIP_TOOLTIP =
   'Without guardians, no one can recover this treasury if your wallet is lost.'
 
 /** Step 2: up to three guardians, all optional. Skip keeps the rows in form
- * state and goes on to Review without any. */
+ * state and goes on to Payment limits without any. */
 export function GuardiansStep({
   form,
   onBack,
   onContinue,
   onSkip,
 }: {
-  form: UseFormReturn<CreateTreasuryForm>
+  form: CreateFormApi
   onBack: () => void
   onContinue: () => void
   onSkip: () => void

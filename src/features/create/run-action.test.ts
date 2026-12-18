@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { DeployedCodeMismatchError } from '@/features/treasury/treasuryRegistryClient'
 import { DeployOutcomeUnknownError } from '@/lib/deployAccount'
 import { FACTORY_CHANGED } from '@/lib/factoryCheck'
+import { supportedTokens } from '@/lib/tokens'
 
 import type { CreateDraft } from './draft'
 import { type RunContext, type RunDeps, runAction } from './run-action'
@@ -10,6 +11,8 @@ import type { RunnerEvent } from './runner'
 
 const OWNER = 'GOWNER'
 const G1 = 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN'
+const USDC = supportedTokens()[0].contractId
+const CAP = '5000000000'
 const DEPLOYED = {
   smartAccountId: 'CSMART',
   policyEngineId: 'CPOLICY',
@@ -24,7 +27,11 @@ function draft(over: Partial<CreateDraft> = {}): CreateDraft {
     v: 1,
     owner: OWNER,
     network: 'testnet',
-    form: { name: 'Ops', guardians: [{ name: 'Ana', address: G1 }] },
+    form: {
+      name: 'Ops',
+      guardians: [{ name: 'Ana', address: G1 }],
+      limits: [],
+    },
     ...over,
   }
 }
@@ -40,6 +47,9 @@ function setup(deps: Partial<RunDeps> = {}, over: Partial<RunContext> = {}) {
     ensureRelayerSession: vi.fn(),
     signMessage: vi.fn(),
     checkIsGuardian: vi.fn(),
+    loadOperationAllowed: vi.fn(),
+    loadAssetRule: vi.fn(),
+    loadAssetDecimals: vi.fn(),
     executeWriteOperation: vi.fn(),
     sleep: vi.fn().mockResolvedValue(undefined),
     ...deps,
@@ -56,6 +66,7 @@ function setup(deps: Partial<RunDeps> = {}, over: Partial<RunContext> = {}) {
     dispatch: (e) => events.push(e),
     executor: 'GEXEC',
     defaultAsset: 'CASSET',
+    tokenSymbols: { [USDC]: 'USDC' },
     deps: full,
     isActive: () => true,
     ...over,
@@ -64,6 +75,16 @@ function setup(deps: Partial<RunDeps> = {}, over: Partial<RunContext> = {}) {
 }
 
 const deployedDraft = () => draft({ deployed: { ...DEPLOYED, txHash: 'HASH' } })
+
+const limitDraft = () =>
+  draft({
+    form: {
+      name: 'Ops',
+      guardians: [],
+      limits: [{ asset: USDC, maxSingleTransfer: CAP }],
+    },
+    deployed: { ...DEPLOYED, txHash: 'HASH' },
+  })
 
 describe('open-session', () => {
   it('signs in as the wallet and succeeds', async () => {
@@ -320,6 +341,16 @@ describe('save-details', () => {
     expect(storage.removeItem).toHaveBeenCalledWith('k')
   })
 
+  it('sends no payment limit to the details API', async () => {
+    const saveTreasuryDetails = vi.fn().mockResolvedValue(undefined)
+    const { ctx } = setup({ saveTreasuryDetails }, { draft: limitDraft() })
+    await runAction({ kind: 'save-details' }, ctx)
+    expect(saveTreasuryDetails).toHaveBeenCalledWith('CSMART', {
+      name: 'Ops',
+      guardians: [],
+    })
+  })
+
   it('keeps the draft when saving fails', async () => {
     const { ctx, storage } = setup(
       { saveTreasuryDetails: vi.fn().mockRejectedValue(new Error('nope')) },
@@ -421,5 +452,282 @@ describe('add-guardian', () => {
       id: `guardian:${G1}`,
       error: 'declined',
     })
+  })
+})
+
+describe('allow-operation', () => {
+  const action = { kind: 'allow-operation', operation: 'split' } as const
+  const id = 'operation:split'
+
+  it('skips the wallet when the operation is already allowed on the ledger', async () => {
+    const executeWriteOperation = vi.fn()
+    const { ctx, deps } = setup(
+      {
+        loadOperationAllowed: vi.fn().mockResolvedValue(true),
+        executeWriteOperation,
+      },
+      { draft: limitDraft() }
+    )
+    expect(await runAction(action, ctx)).toEqual({ type: 'succeeded', id })
+    expect(executeWriteOperation).not.toHaveBeenCalled()
+    expect(deps.loadOperationAllowed).toHaveBeenCalledWith('CPOLICY', 'split')
+  })
+
+  it('allows the operation on the new policy engine and succeeds on SUCCESS', async () => {
+    const executeWriteOperation = vi
+      .fn()
+      .mockResolvedValue({ hash: 'T', status: 'SUCCESS' })
+    const { ctx } = setup(
+      {
+        loadOperationAllowed: vi.fn().mockResolvedValue(false),
+        executeWriteOperation,
+      },
+      { draft: limitDraft() }
+    )
+    expect(await runAction(action, ctx)).toEqual({ type: 'succeeded', id })
+    expect(executeWriteOperation).toHaveBeenCalledTimes(1)
+    const [op, wallet, contracts] = executeWriteOperation.mock.calls[0]
+    expect(op.id).toBe('set-operation:split')
+    expect(op.functionName).toBe('set_operation_allowed')
+    expect(op.contractId).toBe('CPOLICY')
+    expect(op.summary).toBe('Enable the split operation.')
+    expect(wallet).toBe(ctx.wallet)
+    expect(contracts.policyEngine).toBe('CPOLICY')
+  })
+
+  it('fails without a prompt when the ledger cannot be read', async () => {
+    const executeWriteOperation = vi.fn()
+    const { ctx } = setup(
+      {
+        loadOperationAllowed: vi.fn().mockRejectedValue(new Error('rpc down')),
+        executeWriteOperation,
+      },
+      { draft: limitDraft() }
+    )
+    expect(await runAction(action, ctx)).toEqual({
+      type: 'failed',
+      id,
+      error: 'rpc down',
+    })
+    expect(executeWriteOperation).not.toHaveBeenCalled()
+  })
+
+  it('reports PENDING as still confirming', async () => {
+    const { ctx } = setup(
+      {
+        loadOperationAllowed: vi.fn().mockResolvedValue(false),
+        executeWriteOperation: vi
+          .fn()
+          .mockResolvedValue({ hash: 'T', status: 'PENDING' }),
+      },
+      { draft: limitDraft() }
+    )
+    expect(await runAction(action, ctx)).toEqual({
+      type: 'failed',
+      id,
+      error: 'Still confirming on the network. Retry checks it again.',
+    })
+  })
+
+  it('fails with the status of a transaction that did not succeed', async () => {
+    const { ctx } = setup(
+      {
+        loadOperationAllowed: vi.fn().mockResolvedValue(false),
+        executeWriteOperation: vi
+          .fn()
+          .mockResolvedValue({ hash: 'T', status: 'FAILED' }),
+      },
+      { draft: limitDraft() }
+    )
+    expect(await runAction(action, ctx)).toEqual({
+      type: 'failed',
+      id,
+      error: 'The transaction did not succeed (status: FAILED).',
+    })
+  })
+
+  it('fails with the wallet error when the approval is declined', async () => {
+    const { ctx } = setup(
+      {
+        loadOperationAllowed: vi.fn().mockResolvedValue(false),
+        executeWriteOperation: vi.fn().mockRejectedValue(new Error('declined')),
+      },
+      { draft: limitDraft() }
+    )
+    expect(await runAction(action, ctx)).toEqual({
+      type: 'failed',
+      id,
+      error: 'declined',
+    })
+  })
+
+  it('reads and signs nothing before the treasury is deployed', async () => {
+    const { ctx, deps } = setup()
+    expect(await runAction(action, ctx)).toEqual({
+      type: 'failed',
+      id,
+      error: 'The deployed treasury is unknown.',
+    })
+    expect(deps.loadOperationAllowed).not.toHaveBeenCalled()
+    expect(deps.executeWriteOperation).not.toHaveBeenCalled()
+  })
+})
+
+describe('set-limit', () => {
+  const action = { kind: 'set-limit', asset: USDC } as const
+  const id = `limit:${USDC}`
+  const sent = () => vi.fn().mockResolvedValue({ hash: 'T', status: 'SUCCESS' })
+
+  it('skips the wallet when the same limit is already on the ledger', async () => {
+    const executeWriteOperation = vi.fn()
+    const { ctx, deps } = setup(
+      {
+        loadAssetRule: vi.fn().mockResolvedValue({
+          enabled: true,
+          maxSingleTransfer: BigInt(CAP),
+        }),
+        executeWriteOperation,
+      },
+      { draft: limitDraft() }
+    )
+    expect(await runAction(action, ctx)).toEqual({ type: 'succeeded', id })
+    expect(executeWriteOperation).not.toHaveBeenCalled()
+    expect(deps.loadAssetRule).toHaveBeenCalledWith('CPOLICY', USDC)
+  })
+
+  it('sets the limit of the form, stated in the token unit, when there is no rule', async () => {
+    const executeWriteOperation = sent()
+    const { ctx, deps } = setup(
+      {
+        loadAssetRule: vi.fn().mockResolvedValue(null),
+        loadAssetDecimals: vi.fn().mockResolvedValue(7),
+        executeWriteOperation,
+      },
+      { draft: limitDraft() }
+    )
+    expect(await runAction(action, ctx)).toEqual({ type: 'succeeded', id })
+    expect(deps.loadAssetDecimals).toHaveBeenCalledWith(USDC)
+    expect(executeWriteOperation).toHaveBeenCalledTimes(1)
+    const [op, wallet, contracts] = executeWriteOperation.mock.calls[0]
+    expect(op.id).toBe(`set-asset-rule:${USDC}`)
+    expect(op.functionName).toBe('set_asset_rule')
+    expect(op.contractId).toBe('CPOLICY')
+    expect(op.summary).toBe(
+      `Enable ${USDC} with a single-transfer cap of 500 USDC (5000000000 units).`
+    )
+    expect(wallet).toBe(ctx.wallet)
+    expect(contracts.policyEngine).toBe('CPOLICY')
+  })
+
+  it('prompts when the ledger holds another limit', async () => {
+    const executeWriteOperation = sent()
+    const { ctx } = setup(
+      {
+        loadAssetRule: vi.fn().mockResolvedValue({
+          enabled: true,
+          maxSingleTransfer: BigInt(CAP) + 1n,
+        }),
+        loadAssetDecimals: vi.fn().mockResolvedValue(7),
+        executeWriteOperation,
+      },
+      { draft: limitDraft() }
+    )
+    expect(await runAction(action, ctx)).toEqual({ type: 'succeeded', id })
+    expect(executeWriteOperation).toHaveBeenCalledTimes(1)
+  })
+
+  it('prompts when the ledger holds the same limit on a disabled rule', async () => {
+    const executeWriteOperation = sent()
+    const { ctx } = setup(
+      {
+        loadAssetRule: vi.fn().mockResolvedValue({
+          enabled: false,
+          maxSingleTransfer: BigInt(CAP),
+        }),
+        loadAssetDecimals: vi.fn().mockResolvedValue(7),
+        executeWriteOperation,
+      },
+      { draft: limitDraft() }
+    )
+    expect(await runAction(action, ctx)).toEqual({ type: 'succeeded', id })
+    expect(executeWriteOperation).toHaveBeenCalledTimes(1)
+  })
+
+  it('fails without a prompt when the rule cannot be read', async () => {
+    const executeWriteOperation = vi.fn()
+    const { ctx } = setup(
+      {
+        loadAssetRule: vi.fn().mockRejectedValue(new Error('rpc down')),
+        executeWriteOperation,
+      },
+      { draft: limitDraft() }
+    )
+    expect(await runAction(action, ctx)).toEqual({
+      type: 'failed',
+      id,
+      error: 'rpc down',
+    })
+    expect(executeWriteOperation).not.toHaveBeenCalled()
+  })
+
+  it('fails without a prompt when the token decimals cannot be read', async () => {
+    const executeWriteOperation = vi.fn()
+    const { ctx } = setup(
+      {
+        loadAssetRule: vi.fn().mockResolvedValue(null),
+        loadAssetDecimals: vi.fn().mockRejectedValue(new Error('no decimals')),
+        executeWriteOperation,
+      },
+      { draft: limitDraft() }
+    )
+    expect(await runAction(action, ctx)).toEqual({
+      type: 'failed',
+      id,
+      error: 'no decimals',
+    })
+    expect(executeWriteOperation).not.toHaveBeenCalled()
+  })
+
+  it('reads and signs nothing for a token the form holds no limit for', async () => {
+    const { ctx, deps } = setup({}, { draft: deployedDraft() })
+    expect(await runAction(action, ctx)).toEqual({
+      type: 'failed',
+      id,
+      error: 'The form holds no limit for this token.',
+    })
+    expect(deps.loadAssetRule).not.toHaveBeenCalled()
+    expect(deps.executeWriteOperation).not.toHaveBeenCalled()
+  })
+
+  it('reports PENDING as still confirming', async () => {
+    const { ctx } = setup(
+      {
+        loadAssetRule: vi.fn().mockResolvedValue(null),
+        loadAssetDecimals: vi.fn().mockResolvedValue(7),
+        executeWriteOperation: vi
+          .fn()
+          .mockResolvedValue({ hash: 'T', status: 'PENDING' }),
+      },
+      { draft: limitDraft() }
+    )
+    expect(await runAction(action, ctx)).toEqual({
+      type: 'failed',
+      id,
+      error: 'Still confirming on the network. Retry checks it again.',
+    })
+  })
+
+  it('reads and signs nothing before the treasury is deployed', async () => {
+    const { ctx, deps } = setup(
+      {},
+      { draft: { ...limitDraft(), deployed: undefined } }
+    )
+    expect(await runAction(action, ctx)).toEqual({
+      type: 'failed',
+      id,
+      error: 'The deployed treasury is unknown.',
+    })
+    expect(deps.loadAssetRule).not.toHaveBeenCalled()
+    expect(deps.executeWriteOperation).not.toHaveBeenCalled()
   })
 })

@@ -5,7 +5,7 @@ import { useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 
-import { useQueryClient } from '@tanstack/react-query'
+import { type QueryClient, useQueryClient } from '@tanstack/react-query'
 import { Check, Circle, Loader2, TriangleAlert } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
@@ -20,7 +20,13 @@ import { deployAccount, readDeployResult } from '@/lib/deployAccount'
 import { explorerUrl, shortAddress } from '@/lib/display'
 import { errorMessage } from '@/lib/errorMessage'
 import { treasuryHref } from '@/lib/shell'
-import { checkIsGuardian } from '@/lib/stellarClient'
+import {
+  checkIsGuardian,
+  loadAssetDecimals,
+  loadAssetRule,
+  loadOperationAllowed,
+} from '@/lib/stellarClient'
+import { supportedTokens } from '@/lib/tokens'
 import { signMessage } from '@/lib/wallet'
 import { executeWriteOperation, walletSigner } from '@/lib/writeAuth'
 import { useWallet } from '@/providers/wallet-provider'
@@ -43,7 +49,12 @@ import {
   nextAction,
   runnerReducer,
 } from './runner'
-import { type RunnerRow, runnerRows } from './runner-rows'
+import {
+  type RunnerRow,
+  finishLaterNote,
+  pendingAfterCreation,
+  runnerRows,
+} from './runner-rows'
 
 const REAL_DEPS: RunDeps = {
   deployAccount,
@@ -53,6 +64,9 @@ const REAL_DEPS: RunDeps = {
   ensureRelayerSession,
   signMessage,
   checkIsGuardian,
+  loadOperationAllowed,
+  loadAssetRule,
+  loadAssetDecimals,
   executeWriteOperation,
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 }
@@ -69,6 +83,10 @@ function taskFor(action: RunnerAction): RunnerTaskId | null {
       return 'details'
     case 'add-guardian':
       return `guardian:${action.address}`
+    case 'allow-operation':
+      return `operation:${action.operation}`
+    case 'set-limit':
+      return `limit:${action.asset}`
     // A deploy being checked is already 'checking'; nothing starts.
     case 'check-deploy':
     case 'finished':
@@ -77,10 +95,13 @@ function taskFor(action: RunnerAction): RunnerTaskId | null {
 }
 
 /**
- * Step 4: runs the approvals in order (sign in, deploy, register and save
- * details, one guardian each) and shows them as a progress list. The draft in
- * localStorage mirrors the deploy hash and result until the details are saved,
- * so a reload resumes (by hash, never by deploying again).
+ * The last step: runs the approvals in order (sign in, deploy, register and
+ * save details, one guardian each, then enabling payments and one limit per
+ * token when the form holds limits) and shows them as a progress list. The
+ * draft in localStorage mirrors the deploy hash and result until the details
+ * are saved, so a reload resumes (by hash, never by deploying again). Once
+ * they are saved the draft is gone: guardians still to add are finished from
+ * the banner on the treasury, payments and limits from its Security page.
  */
 export function CreateRunner({ draft }: { draft: CreateDraft }) {
   const { wallet } = useWallet()
@@ -178,6 +199,7 @@ function RunnerBody({
     initialRunnerState({
       needsSession,
       guardians: draft.form.guardians.map((g) => g.address),
+      limits: draft.form.limits.map((limit) => limit.asset),
       draft,
     })
   )
@@ -206,6 +228,14 @@ function RunnerBody({
 
   const detailsDone =
     state.tasks.find((t) => t.id === 'details')?.status === 'done'
+
+  const tokenSymbols = useMemo(
+    () =>
+      Object.fromEntries(
+        supportedTokens().map((token) => [token.contractId, token.symbol])
+      ),
+    []
+  )
 
   // Mirror the draft after every change, until the details are saved: from
   // then on the database knows the guardians and the draft is cleared.
@@ -237,6 +267,7 @@ function RunnerBody({
       },
       executor: STELLAR_CONFIG.relayerExecutorAddress as string,
       defaultAsset: STELLAR_CONFIG.contracts.defaultAsset,
+      tokenSymbols,
       deps: REAL_DEPS,
       isActive: () => mounted.current,
     })
@@ -261,8 +292,7 @@ function RunnerBody({
     if (!state.deployed) return
     finishing.current = true
     const id = state.deployed.smartAccountId
-    void queryClient
-      .invalidateQueries({ queryKey: ['treasuries', 'mine', wallet.address] })
+    void refreshTreasuries(queryClient, wallet.address)
       .then(() => invalidateSessionQueries(queryClient))
       .finally(() => router.push(treasuryHref(id, 'overview')))
   }, [action?.kind, queryClient, router, state.deployed, wallet.address])
@@ -272,10 +302,12 @@ function RunnerBody({
       Object.fromEntries(draft.form.guardians.map((g) => [g.address, g.name])),
     [draft.form.guardians]
   )
-  const rows = runnerRows(state, draft.form.name, guardianNames)
-  const guardianRows = state.tasks.some(
-    (t) => t.id.startsWith('guardian:') && t.status !== 'done'
-  )
+  const rows = runnerRows(state, draft.form.name, guardianNames, tokenSymbols)
+  // Only once the treasury exists and its details are saved: before that,
+  // closing the page is resumed from the draft, not from the treasury.
+  const pending = pendingAfterCreation(state)
+  const laterNote =
+    state.deployed && detailsDone ? finishLaterNote(pending) : null
 
   return (
     <section className="flex flex-col gap-5">
@@ -349,22 +381,20 @@ function RunnerBody({
         ))}
       </ol>
 
-      {state.deployed && guardianRows && detailsDone ? (
-        <p className="text-muted-foreground m-0 text-sm">
-          Closed the page by mistake? Your treasury already exists. Finish
-          adding guardians from the banner on your treasury.
-        </p>
+      {laterNote ? (
+        <p className="text-muted-foreground m-0 text-sm">{laterNote}</p>
       ) : null}
-      {state.deployed && guardianRows && detailsDone ? (
+      {state.deployed && laterNote ? (
         <p className="m-0 text-sm">
           <Link
             className="text-info underline"
-            href={treasuryHref(state.deployed.smartAccountId, 'overview')}
-            onClick={() =>
-              void queryClient.invalidateQueries({
-                queryKey: ['treasuries', 'mine', wallet.address],
-              })
-            }
+            href={treasuryHref(
+              state.deployed.smartAccountId,
+              // The banner for guardians is on Overview; with only payments
+              // and limits left, Security is where they are finished.
+              pending.guardians ? 'overview' : 'security'
+            )}
+            onClick={() => void refreshTreasuries(queryClient, wallet.address)}
           >
             Finish later
           </Link>
@@ -372,6 +402,20 @@ function RunnerBody({
       ) : null}
     </section>
   )
+}
+
+/**
+ * Drops what was read before the run: the wallet's list of treasuries, and
+ * every treasury read (guardians, allowed operations, limits), so Overview
+ * and Security show what the approvals just wrote.
+ */
+function refreshTreasuries(queryClient: QueryClient, address: string | null) {
+  return Promise.all([
+    queryClient.invalidateQueries({
+      queryKey: ['treasuries', 'mine', address],
+    }),
+    queryClient.invalidateQueries({ queryKey: ['treasury'] }),
+  ])
 }
 
 function StartOver({

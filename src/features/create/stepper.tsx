@@ -2,16 +2,17 @@ import { Check } from 'lucide-react'
 
 import { cn } from '@/lib/utils'
 
-export type WizardStep = 'name' | 'guardians' | 'review' | 'create'
+export type WizardStep = 'name' | 'guardians' | 'limits' | 'review' | 'create'
 
 const STEPS: ReadonlyArray<{ id: WizardStep; title: string; hint: string }> = [
   { id: 'name', title: 'Name', hint: 'Treasury name' },
   { id: 'guardians', title: 'Guardians', hint: 'Optional' },
+  { id: 'limits', title: 'Payment limits', hint: 'Optional' },
   { id: 'review', title: 'Review', hint: 'Roles and summary' },
   { id: 'create', title: 'Create', hint: 'Wallet approvals' },
 ]
 
-/** The four wizard steps: done in green, the current one in the primary
+/** The five wizard steps: done in green, the current one in the primary
  * colour, the rest outlined. */
 export function Stepper({ current }: { current: WizardStep }) {
   const currentIndex = STEPS.findIndex((step) => step.id === current)

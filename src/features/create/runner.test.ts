@@ -11,6 +11,8 @@ import {
 
 const A = 'GGUARDIANA'
 const B = 'GGUARDIANB'
+const USDC = 'CUSDC'
+const XLM = 'CXLM'
 
 const ids = {
   smartAccountId: 'C1',
@@ -22,7 +24,7 @@ const ids = {
 }
 const deployedResult = { ...ids, txHash: 'h1' }
 
-const form = { name: 'Ops', guardians: [] }
+const form = { name: 'Ops', guardians: [], limits: [] }
 function draft(extra: Partial<CreateDraft>): CreateDraft {
   return { v: 1, owner: 'GO', network: 'testnet', form, ...extra }
 }
@@ -31,12 +33,14 @@ function start(
   opts: {
     needsSession?: boolean
     guardians?: string[]
+    limits?: string[]
     draft?: CreateDraft | null
   } = {}
 ): RunnerState {
   return initialRunnerState({
     needsSession: opts.needsSession ?? false,
     guardians: opts.guardians ?? [],
+    limits: opts.limits ?? [],
     draft: opts.draft ?? null,
   })
 }
@@ -71,6 +75,30 @@ describe('initialRunnerState', () => {
       'details',
       `guardian:${A}`,
     ])
+  })
+
+  it('puts enabling payments and one task per limit after the guardians', () => {
+    const s = start({ guardians: [A], limits: [USDC, XLM] })
+    expect(s.tasks.map((t) => t.id)).toEqual([
+      'deploy',
+      'register',
+      'details',
+      `guardian:${A}`,
+      'operation:transfer',
+      'operation:split',
+      `limit:${USDC}`,
+      `limit:${XLM}`,
+    ])
+    expect(s.tasks.every((t) => t.status === 'pending')).toBe(true)
+  })
+
+  it('adds no payment task when there is no limit', () => {
+    const s = start({ guardians: [A] })
+    expect(
+      s.tasks.some(
+        (t) => t.id.startsWith('operation:') || t.id.startsWith('limit:')
+      )
+    ).toBe(false)
   })
 
   it('resumes at check-deploy from a draft holding only a deploy hash', () => {
@@ -359,6 +387,73 @@ describe('nextAction', () => {
     expect(nextAction(start({ needsSession: true }))).toEqual({
       kind: 'open-session',
     })
+  })
+
+  const created = [
+    { type: 'succeeded', id: 'deploy', deployed: deployedResult },
+    { type: 'succeeded', id: 'register' },
+    { type: 'succeeded', id: 'details' },
+  ] satisfies RunnerEvent[]
+
+  it('adds each guardian by its address', () => {
+    const s = run(start({ guardians: [A], limits: [USDC] }), ...created)
+    expect(nextAction(s)).toEqual({ kind: 'add-guardian', address: A })
+  })
+
+  it('enables transfers, then splits, then sets each limit, in that order', () => {
+    let s = run(start({ limits: [USDC, XLM] }), ...created)
+    expect(nextAction(s)).toEqual({
+      kind: 'allow-operation',
+      operation: 'transfer',
+    })
+    s = run(s, { type: 'succeeded', id: 'operation:transfer' })
+    expect(nextAction(s)).toEqual({
+      kind: 'allow-operation',
+      operation: 'split',
+    })
+    s = run(s, { type: 'succeeded', id: 'operation:split' })
+    expect(nextAction(s)).toEqual({ kind: 'set-limit', asset: USDC })
+    s = run(s, { type: 'succeeded', id: `limit:${USDC}` })
+    expect(nextAction(s)).toEqual({ kind: 'set-limit', asset: XLM })
+    s = run(s, { type: 'succeeded', id: `limit:${XLM}` })
+    expect(nextAction(s)).toEqual({ kind: 'finished' })
+  })
+
+  it('waits on a failed limit and retries that one only', () => {
+    let s = run(
+      start({ limits: [USDC, XLM] }),
+      ...created,
+      { type: 'succeeded', id: 'operation:transfer' },
+      { type: 'succeeded', id: 'operation:split' },
+      { type: 'started', id: `limit:${USDC}` },
+      { type: 'failed', id: `limit:${USDC}`, error: 'declined' }
+    )
+    expect(nextAction(s)).toBeNull()
+    expect(status(s, `limit:${XLM}`)).toBe('pending')
+    s = run(s, { type: 'retry' })
+    expect(status(s, 'operation:split')).toBe('done')
+    expect(nextAction(s)).toEqual({ kind: 'set-limit', asset: USDC })
+  })
+
+  it('a done payment task ignores a late failure', () => {
+    const s = run(start({ limits: [USDC] }), ...created, {
+      type: 'succeeded',
+      id: 'operation:transfer',
+    })
+    expect(
+      run(s, { type: 'failed', id: 'operation:transfer', error: 'late' })
+    ).toEqual(s)
+  })
+
+  it('a stop holds the payment tasks too', () => {
+    const s = run(
+      start({ limits: [USDC] }),
+      ...created,
+      { type: 'started', id: 'operation:transfer' },
+      { type: 'stopped', reason: 'code-mismatch' }
+    )
+    expect(nextAction(s)).toBeNull()
+    expect(run(s, { type: 'succeeded', id: 'operation:transfer' })).toEqual(s)
   })
 
   it('all done gives finished', () => {

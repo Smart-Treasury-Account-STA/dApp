@@ -2,13 +2,11 @@
 
 import Link from 'next/link'
 
-import type { UseFormReturn } from 'react-hook-form'
-
 import { Button } from '@/components/ui/button'
 import { Field, FieldError, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 
-import type { CreateTreasuryForm } from './form'
+import type { CreateFormApi } from './form'
 
 /** Step 1: the treasury's name. Cancel goes back to My treasuries; Continue
  * validates the name first. */
@@ -16,7 +14,7 @@ export function NameStep({
   form,
   onContinue,
 }: {
-  form: UseFormReturn<CreateTreasuryForm>
+  form: CreateFormApi
   onContinue: () => void
 }) {
   const error = form.formState.errors.name

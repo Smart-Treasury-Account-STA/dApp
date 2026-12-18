@@ -1,24 +1,26 @@
 'use client'
 
-import { type ReactNode, useMemo } from 'react'
+import type { ReactNode } from 'react'
 
+import { useQueries } from '@tanstack/react-query'
 import { BadgeCheck, ShieldAlert } from 'lucide-react'
 
 import { RoleBadge } from '@/components/shell/role-badge'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { WriteWarningList } from '@/features/treasury/components/write-confirm-dialog'
+import { assetDecimalsQuery } from '@/features/treasury/queries'
+import { type AssetUnit, formatAmount } from '@/lib/amount'
 import { DEPLOY_NOT_CONFIGURED } from '@/lib/deployConfig'
 import { shortAddress } from '@/lib/display'
 import { errorMessage } from '@/lib/errorMessage'
 import { guardianThreshold } from '@/lib/guardians'
-import { addGuardianOperation } from '@/lib/treasuryWrites'
-import { collectWriteWarnings } from '@/lib/writeWarnings'
-import type { WriteWarning } from '@/lib/writeWarnings'
+import { supportedTokens } from '@/lib/tokens'
 
 import { approvalSteps, approvalsSentence } from './approvals'
 import type { CreateTreasuryForm } from './form'
 import { useFactoryCheck, useRelayerSessionProbe } from './queries'
+import { reviewWarnings, reviewWrites } from './review-writes'
 
 function Row({ children, label }: { children: ReactNode; label: string }) {
   return (
@@ -29,9 +31,10 @@ function Row({ children, label }: { children: ReactNode; label: string }) {
   )
 }
 
-/** Step 3: what will be signed, with full guardian addresses, the factory
- * check and the write warnings. This screen is the confirm step for the
- * guardian writes. `form` is the effective form (no guardians when skipped). */
+/** Step 4: what will be signed, with full guardian addresses, each payment
+ * limit as an exact amount, the factory check and the write warnings. This
+ * screen is the confirm step for the guardian, payment and limit writes.
+ * `form` is the effective form (no guardians or no limits when skipped). */
 export function ReviewStep({
   createError,
   form,
@@ -54,33 +57,41 @@ export function ReviewStep({
   const steps = approvalSteps({
     needsSession,
     guardianCount: form.guardians.length,
+    limitCount: form.limits.length,
   })
 
-  const warnings = useMemo(() => {
-    const seen = new Set<string>()
-    const all: WriteWarning[] = []
-    for (const guardian of form.guardians) {
-      for (const warning of collectWriteWarnings(
-        addGuardianOperation({ guardian: guardian.address }),
-        {
-          currentVersion: 0,
-          pinnedVersions: [],
-          connectedAddress: owner,
-          ownerAddress: owner,
-        }
-      )) {
-        if (seen.has(warning.message)) continue
-        seen.add(warning.message)
-        all.push(warning)
-      }
+  // A limit is confirmed as an amount in its token's unit, so each token's
+  // decimals are read again here; the symbol is the app's own.
+  const tokens = supportedTokens()
+  const decimals = useQueries({
+    queries: form.limits.map((limit) => assetDecimalsQuery(limit.asset)),
+  })
+  const units: Record<string, AssetUnit | undefined> = {}
+  form.limits.forEach((limit, index) => {
+    const read = decimals[index]?.data
+    if (read === undefined) return
+    units[limit.asset] = {
+      decimals: read,
+      symbol:
+        tokens.find((token) => token.contractId === limit.asset)?.symbol ??
+        limit.asset,
     }
-    return all
-  }, [form.guardians, owner])
+  })
+  const unitsUnreadable = decimals.some(
+    (query) => query.isError && query.data === undefined
+  )
+  const tokensWithoutLimit = tokens.filter(
+    (token) => !form.limits.some((limit) => limit.asset === token.contractId)
+  )
+
+  const writes = reviewWrites(form, units)
+  const warnings = writes ? reviewWarnings(writes, owner, owner) : []
 
   const blocked =
     DEPLOY_NOT_CONFIGURED ||
     session.data?.available === false ||
-    !factory.isSuccess
+    !factory.isSuccess ||
+    writes === null
   const count = form.guardians.length
 
   return (
@@ -130,6 +141,39 @@ export function ReviewStep({
             </>
           )}
         </Row>
+        <Row label="Payment limits">
+          {form.limits.length === 0 ? (
+            <>
+              <span className="font-semibold">None</span>
+              <span className="text-muted-foreground">
+                Payments stay off until you set limits on Security.
+              </span>
+            </>
+          ) : (
+            <>
+              {form.limits.map((limit) => {
+                const unit = units[limit.asset]
+                return (
+                  <span className="font-semibold" key={limit.asset}>
+                    {unit
+                      ? `${formatAmount(BigInt(limit.maxSingleTransfer), unit.decimals)} ${unit.symbol} per payment`
+                      : 'Reading this token…'}
+                  </span>
+                )
+              })}
+              <span className="text-muted-foreground">
+                Applies to each payment, and to each recipient of a split
+              </span>
+              {tokensWithoutLimit.length > 0 ? (
+                <span className="text-muted-foreground">
+                  No limit for{' '}
+                  {tokensWithoutLimit.map((token) => token.symbol).join(', ')}:
+                  off until you set one on Security
+                </span>
+              ) : null}
+            </>
+          )}
+        </Row>
       </dl>
 
       <div className="bg-hero text-hero-foreground flex items-start gap-3 rounded-xl p-4 text-sm">
@@ -155,6 +199,12 @@ export function ReviewStep({
             Verifying the treasury code…
           </span>
         )}
+        {unitsUnreadable ? (
+          <span className="text-danger" role="alert">
+            Could not read a token&apos;s decimals, so its limit cannot be
+            confirmed. Go back and open this step again.
+          </span>
+        ) : null}
         {createError ? (
           <span className="text-danger" role="alert">
             {createError}

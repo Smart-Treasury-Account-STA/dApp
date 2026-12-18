@@ -32,6 +32,7 @@ export function AmountInput({
   defaultText = '',
   label,
   onChange,
+  onError,
   value,
 }: {
   assetId: string
@@ -40,6 +41,12 @@ export function AmountInput({
   label: string
   /** Receives base units, or '' when the field holds no usable amount. */
   onChange: (units: string) => void
+  /**
+   * Receives the error the field shows, or null. An optional amount needs
+   * it: '' alone does not tell "left empty" from "typed but unreadable".
+   * Pass a stable function.
+   */
+  onError?: (error: string | null) => void
   /** The draft's current base units. */
   value: string
 }) {
@@ -60,6 +67,10 @@ export function AmountInput({
   const problem = text.trim() === '' ? null : assetUnitProblem(unit.state)
   const error =
     unit.state.status === 'loading' ? field.error : (problem ?? field.error)
+  useEffect(() => {
+    onError?.(error)
+  }, [error, onError])
+
   const hint =
     error ??
     problem ??

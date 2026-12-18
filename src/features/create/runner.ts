@@ -1,9 +1,16 @@
+import type { PolicyOperation } from '@/lib/operationRule'
+
+import { PAYMENT_OPERATIONS } from './approvals'
 import type { CreateDraft } from './draft'
 
 /**
- * State machine of step 4: a list of wallet approvals run in order. It is
+ * State machine of the Create step: a list of wallet approvals run in order. It is
  * pure (no clock, no storage, no network); the React runner maps what the
  * actions return to the events below and performs `nextAction`.
+ *
+ * Order: sign in, deploy, register, details, one task per guardian and, when
+ * the form holds at least one payment limit, one task per payment operation
+ * to enable and one per limit.
  *
  * Deploy safety. The deploy transaction costs real fees and a second deploy
  * creates a second treasury, so its hash is recorded before submission and
@@ -18,7 +25,13 @@ import type { CreateDraft } from './draft'
  */
 
 export type RunnerTaskId =
-  'session' | 'deploy' | 'register' | 'details' | `guardian:${string}`
+  | 'session'
+  | 'deploy'
+  | 'register'
+  | 'details'
+  | `guardian:${string}`
+  | `operation:${PolicyOperation}`
+  | `limit:${string}`
 
 export type StopReason = 'factory-changed' | 'code-mismatch' | 'unverifiable'
 
@@ -57,6 +70,8 @@ export type RunnerAction =
   | { kind: 'register' }
   | { kind: 'save-details' }
   | { kind: 'add-guardian'; address: string }
+  | { kind: 'allow-operation'; operation: PolicyOperation }
+  | { kind: 'set-limit'; asset: string }
   | { kind: 'finished' }
 
 export const EXPIRED_MESSAGE =
@@ -65,10 +80,13 @@ export const EXPIRED_MESSAGE =
 export function initialRunnerState({
   needsSession,
   guardians,
+  limits,
   draft,
 }: {
   needsSession: boolean
   guardians: string[]
+  /** The asset of each payment limit to set, in order. */
+  limits: string[]
   draft: CreateDraft | null
 }): RunnerState {
   const deployed = draft?.deployed
@@ -84,6 +102,12 @@ export function initialRunnerState({
     task('register'),
     task('details'),
     ...guardians.map((address) => task(`guardian:${address}`)),
+    // A limit is useless while payments are off, and enabling payments with
+    // no limit pays nothing: both or neither.
+    ...(limits.length > 0
+      ? PAYMENT_OPERATIONS.map((operation) => task(`operation:${operation}`))
+      : []),
+    ...limits.map((asset) => task(`limit:${asset}`)),
   ]
   return {
     tasks,
@@ -234,7 +258,13 @@ export function nextAction(state: RunnerState): RunnerAction | null {
       return { kind: 'register' }
     case 'details':
       return { kind: 'save-details' }
+    case 'operation:transfer':
+      return { kind: 'allow-operation', operation: 'transfer' }
+    case 'operation:split':
+      return { kind: 'allow-operation', operation: 'split' }
     default:
-      return { kind: 'add-guardian', address: t.id.slice('guardian:'.length) }
+      return t.id.startsWith('limit:')
+        ? { kind: 'set-limit', asset: t.id.slice('limit:'.length) }
+        : { kind: 'add-guardian', address: t.id.slice('guardian:'.length) }
   }
 }

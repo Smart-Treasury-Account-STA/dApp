@@ -1,6 +1,8 @@
 import { StrKey } from '@stellar/stellar-sdk'
 import { describe, expect, it } from 'vitest'
 
+import { supportedTokens } from '@/lib/tokens'
+
 import type { CreateDraft } from './draft'
 import { draftKey } from './draft'
 import {
@@ -8,9 +10,11 @@ import {
   effectiveForm,
   formDraft,
   guardiansContinue,
+  limitsContinue,
   loadDraft,
   pageState,
   usableDraft,
+  withLimit,
 } from './wizard-state'
 
 const key = (byte: number) =>
@@ -19,10 +23,16 @@ const OWNER = key(1)
 const OTHER = key(2)
 const GUARDIAN = key(3)
 
+const TOKENS = supportedTokens().map((token) => token.contractId)
+const [USDC, XLM] = TOKENS
+const LIMITS = [{ asset: USDC, maxSingleTransfer: '5000000000' }]
+
 const form = {
   name: 'Ops',
   guardians: [{ name: 'Ann', address: GUARDIAN }],
+  limits: LIMITS,
 }
+const KEEP = { guardians: false, limits: false }
 
 const draft: CreateDraft = { v: 1, owner: OWNER, network: 'testnet', form }
 
@@ -37,8 +47,49 @@ const base = {
 
 describe('effectiveForm', () => {
   it('drops the guardians when skipped and keeps the rows otherwise', () => {
-    expect(effectiveForm(form, true)).toEqual({ name: 'Ops', guardians: [] })
-    expect(effectiveForm(form, false)).toEqual(form)
+    expect(effectiveForm(form, { ...KEEP, guardians: true })).toEqual({
+      name: 'Ops',
+      guardians: [],
+      limits: LIMITS,
+    })
+    expect(effectiveForm(form, KEEP)).toEqual(form)
+  })
+
+  it('drops the limits when skipped, and only them', () => {
+    expect(effectiveForm(form, { ...KEEP, limits: true })).toEqual({
+      ...form,
+      limits: [],
+    })
+  })
+
+  it('reads field values without limits as no limits', () => {
+    expect(effectiveForm({ name: 'Ops', guardians: [] }, KEEP)).toEqual({
+      name: 'Ops',
+      guardians: [],
+      limits: [],
+    })
+  })
+})
+
+describe('withLimit', () => {
+  const usdc = { asset: USDC, maxSingleTransfer: '10' }
+  const xlm = { asset: XLM, maxSingleTransfer: '20' }
+
+  it('adds a token in the order the tokens are listed', () => {
+    expect(withLimit([xlm], USDC, '10', TOKENS)).toEqual([usdc, xlm])
+    expect(withLimit(undefined, XLM, '20', TOKENS)).toEqual([xlm])
+  })
+
+  it('replaces the limit of a token that has one', () => {
+    expect(withLimit([usdc, xlm], USDC, '30', TOKENS)).toEqual([
+      { asset: USDC, maxSingleTransfer: '30' },
+      xlm,
+    ])
+  })
+
+  it('removes the token when the field holds no amount', () => {
+    expect(withLimit([usdc, xlm], USDC, '', TOKENS)).toEqual([xlm])
+    expect(withLimit([xlm], USDC, '', TOKENS)).toEqual([xlm])
   })
 })
 
@@ -48,6 +99,7 @@ describe('formDraft', () => {
     network: 'testnet',
     owner: OWNER,
     skipGuardians: false,
+    skipLimits: false,
     values: form,
   }
 
@@ -56,6 +108,17 @@ describe('formDraft', () => {
     expect(formDraft({ ...args, skipGuardians: true })?.form.guardians).toEqual(
       []
     )
+    expect(formDraft(args)?.form.limits).toEqual(LIMITS)
+    expect(formDraft({ ...args, skipLimits: true })?.form.limits).toEqual([])
+  })
+
+  it('writes nothing while a limit does not parse, unless limits are skipped', () => {
+    const values = {
+      ...form,
+      limits: [{ asset: USDC, maxSingleTransfer: '0' }],
+    }
+    expect(formDraft({ ...args, values })).toBeNull()
+    expect(formDraft({ ...args, skipLimits: true, values })).not.toBeNull()
   })
 
   it('never overwrites a draft that holds a deploy', () => {
@@ -87,7 +150,7 @@ describe('formDraft', () => {
 describe('a draft whose form no longer parses but holds a hash', () => {
   const invalid: CreateDraft = {
     ...draft,
-    form: { name: '', guardians: [] },
+    form: { name: '', guardians: [], limits: [] },
     deploy: { txHash: 'h', submittedAt: 1 },
     formInvalid: true,
   }
@@ -99,6 +162,7 @@ describe('a draft whose form no longer parses but holds a hash', () => {
         network: 'testnet',
         owner: OWNER,
         skipGuardians: false,
+        skipLimits: false,
         values: form,
       })
     ).toBeNull()
@@ -204,6 +268,13 @@ describe('guardiansContinue', () => {
   it('treats no rows as Skip', () => {
     expect(guardiansContinue(0)).toBe('skip')
     expect(guardiansContinue(2)).toBe('validate')
+  })
+})
+
+describe('limitsContinue', () => {
+  it('skips with no limit set and validates any that is', () => {
+    expect(limitsContinue(0)).toBe('skip')
+    expect(limitsContinue(1)).toBe('validate')
   })
 })
 
