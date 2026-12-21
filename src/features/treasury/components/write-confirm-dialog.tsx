@@ -83,6 +83,7 @@ export function WriteWarningList({ warnings }: { warnings: WriteWarning[] }) {
  */
 export function WriteConfirmDialog({
   description,
+  lockWhileSubmitting = false,
   onCancel,
   onSubmit,
   pending,
@@ -91,6 +92,9 @@ export function WriteConfirmDialog({
   /** How this write is authorized -- differs per section (SmartAccount
    * authorization entry vs. plain transaction source). */
   description: ReactNode
+  /** Keep the dialog open, Cancel disabled, while the wallet signs: for a
+   * write that is sent once signed whatever the page shows (a payment). */
+  lockWhileSubmitting?: boolean
   onCancel: () => void
   onSubmit: () => void
   pending: StagedWrite | null
@@ -107,10 +111,11 @@ export function WriteConfirmDialog({
   const blocks =
     pending?.warnings.filter((warning) => warning.severity === 'block') ?? []
   const acknowledged = pending !== null && acknowledgedWrite === pending
+  const locked = lockWhileSubmitting && submitting
 
   return (
     <Dialog
-      onOpenChange={(open) => !open && onCancel()}
+      onOpenChange={(open) => !open && !locked && onCancel()}
       open={pending !== null}
     >
       <DialogContent>
@@ -152,7 +157,7 @@ export function WriteConfirmDialog({
         ) : null}
 
         <DialogFooter>
-          <Button onClick={onCancel} variant="secondary">
+          <Button disabled={locked} onClick={onCancel} variant="secondary">
             Cancel
           </Button>
           <Button
