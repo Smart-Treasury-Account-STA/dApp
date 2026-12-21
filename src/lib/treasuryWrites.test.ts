@@ -7,17 +7,25 @@ import {
   addContextRuleOperation,
   addGuardianOperation,
   addSignerOperation,
+  applyGuardianFreezeOperation,
   applyGuardianRemovalOperation,
+  applyRecoveryOperation,
   applyThresholdChangeOperation,
+  approveRecoveryOperation,
   bumpVersionOperation,
   cancelGuardianRemovalOperation,
+  cancelRecoveryOperation,
+  cancelScheduledPaymentOperation,
   cancelThresholdChangeOperation,
+  finalizeRecoveryOperation,
   freezeOperation,
+  openRecoveryOperation,
   pauseOperation,
   proposeRemoveGuardianOperation,
   proposeThresholdChangeOperation,
   removeContextRuleOperation,
   removeSignerOperation,
+  requestGuardianFreezeOperation,
   setAssetRuleOperation,
   setOperationAllowedOperation,
   setRecipientAllowedOperation,
@@ -301,6 +309,255 @@ describe('guardian removal and threshold descriptors', () => {
     expect(
       proposeThresholdChangeOperation({ newThreshold: 2 }).summary
     ).toMatch(/about a day/)
+  })
+})
+
+describe('guardian freeze descriptors', () => {
+  const contracts = {
+    ...STELLAR_CONFIG.contracts,
+    smartAccount: 'CB4KZJ3I4XANE6GWPAMXCNXQ34PTQWPXVKFBBMLNKV25GAOXQC7RQUMS',
+    recoveryManager: 'CAQQTRRYNXIQGFVNCTMTBJDXW3PN7O44KPT7GWCCE4FRKTOHDBCWGUZO',
+  }
+
+  it('asks the recovery manager for a freeze in the guardian’s name, as the transaction source', () => {
+    const op = requestGuardianFreezeOperation({ guardian: SIGNER, contracts })
+
+    expect(op.contractId).toBe(contracts.recoveryManager)
+    expect(op.functionName).toBe('request_guardian_freeze')
+    expect(op.strategy).toBe('source-account')
+    expect(op.args).toHaveLength(1)
+    expect(Address.fromScVal(op.args[0]).toString()).toBe(SIGNER)
+    expect(op.summary).toContain(SIGNER)
+  })
+
+  it('says a requested freeze does nothing until it is applied', () => {
+    expect(
+      requestGuardianFreezeOperation({ guardian: SIGNER, contracts }).summary
+    ).toMatch(/not frozen until/i)
+  })
+
+  it('applies the freeze on the smart account with no argument', () => {
+    const op = applyGuardianFreezeOperation({ contracts })
+
+    expect(op.contractId).toBe(contracts.smartAccount)
+    expect(op.functionName).toBe('apply_guardian_freeze')
+    expect(op.strategy).toBe('source-account')
+    expect(op.args).toEqual([])
+    expect(op.summary).toMatch(/only a guardian recovery can lift/i)
+  })
+})
+
+describe('recovery descriptors', () => {
+  const REQUEST = 'ab'.repeat(32)
+  const NEW_WALLET = 'GB2KHXT4JHCUZW5I3ILKEJMIAHPIKT5AKNSUCWUILNMQHIXRAOL5EQ4T'
+  const contracts = {
+    ...STELLAR_CONFIG.contracts,
+    smartAccount: 'CB4KZJ3I4XANE6GWPAMXCNXQ34PTQWPXVKFBBMLNKV25GAOXQC7RQUMS',
+    recoveryManager: 'CAQQTRRYNXIQGFVNCTMTBJDXW3PN7O44KPT7GWCCE4FRKTOHDBCWGUZO',
+  }
+
+  function bytesOf(value: xdr.ScVal): string {
+    expect(value.switch()).toEqual(xdr.ScValType.scvBytes())
+    return value.bytes().toString('hex')
+  }
+
+  it('opens a recovery with the six arguments the contract takes', () => {
+    const op = openRecoveryOperation({
+      caller: SIGNER,
+      requestId: REQUEST,
+      newWallet: NEW_WALLET,
+      earliestLedger: 1_234_567,
+      contracts,
+    })
+
+    expect(op.contractId).toBe(contracts.recoveryManager)
+    expect(op.functionName).toBe('open_recovery')
+    expect(op.strategy).toBe('source-account')
+    expect(op.args).toHaveLength(6)
+    const [caller, id, owner, signers, policies, earliest] = op.args
+    expect(signers.switch()).toEqual(xdr.ScValType.scvVec())
+    expect(Address.fromScVal(caller).toString()).toBe(SIGNER)
+    expect(bytesOf(id)).toBe(REQUEST)
+    expect(Address.fromScVal(owner).toString()).toBe(NEW_WALLET)
+    expect(earliest.u32()).toBe(1_234_567)
+    expect(policies.switch()).toEqual(xdr.ScValType.scvMap())
+    expect(policies.map()).toEqual([])
+  })
+
+  it('makes the new wallet the one and only delegated signer', () => {
+    const op = openRecoveryOperation({
+      caller: SIGNER,
+      requestId: REQUEST,
+      newWallet: NEW_WALLET,
+      earliestLedger: 1_234_567,
+      contracts,
+    })
+
+    const signers = op.args[3].vec() ?? []
+    expect(signers).toHaveLength(1)
+    const [variant, address] = signers[0].vec() ?? []
+    expect(variant.sym().toString()).toBe('Delegated')
+    expect(Address.fromScVal(address).toString()).toBe(NEW_WALLET)
+  })
+
+  it('says, on the confirm step, what a recovery does not move', () => {
+    const { summary } = openRecoveryOperation({
+      caller: SIGNER,
+      requestId: REQUEST,
+      newWallet: NEW_WALLET,
+      earliestLedger: 1_234_567,
+      contracts,
+    })
+
+    expect(summary).toContain(NEW_WALLET)
+    expect(summary).toMatch(/owner and the only signer/)
+    expect(summary).toMatch(
+      /policy and recovery admins, the registry creator, the limits, the guardians and the names stay with the treasury creator/
+    )
+  })
+
+  it('refuses a request id that is not 32 bytes of hex', () => {
+    expect(() =>
+      cancelRecoveryOperation({ requestId: 'abc', contracts })
+    ).toThrow('A recovery request id must be 32 bytes as 64 hex characters.')
+  })
+
+  it('approves with the request id and the guardian', () => {
+    const op = approveRecoveryOperation({
+      requestId: REQUEST,
+      guardian: SIGNER,
+      newOwner: NEW_WALLET,
+      contracts,
+    })
+
+    expect(op.contractId).toBe(contracts.recoveryManager)
+    expect(op.functionName).toBe('approve_recovery')
+    expect(op.strategy).toBe('source-account')
+    expect(op.args).toHaveLength(2)
+    expect(bytesOf(op.args[0])).toBe(REQUEST)
+    expect(Address.fromScVal(op.args[1]).toString()).toBe(SIGNER)
+  })
+
+  it.each([
+    ['cancel_recovery', cancelRecoveryOperation],
+    ['finalize_recovery', finalizeRecoveryOperation],
+  ] as const)(
+    '%s calls the recovery manager with the request id only',
+    (functionName, build) => {
+      const op = build({ requestId: REQUEST, newOwner: NEW_WALLET, contracts })
+
+      expect(op.contractId).toBe(contracts.recoveryManager)
+      expect(op.functionName).toBe(functionName)
+      expect(op.strategy).toBe('source-account')
+      expect(op.args).toHaveLength(1)
+      expect(bytesOf(op.args[0])).toBe(REQUEST)
+    }
+  )
+
+  it('applies a finalized recovery on the smart account', () => {
+    const op = applyRecoveryOperation({
+      requestId: REQUEST,
+      newOwner: NEW_WALLET,
+      contracts,
+    })
+
+    expect(op.contractId).toBe(contracts.smartAccount)
+    expect(op.functionName).toBe('apply_recovery')
+    expect(op.strategy).toBe('source-account')
+    expect(op.args).toHaveLength(1)
+    expect(bytesOf(op.args[0])).toBe(REQUEST)
+  })
+
+  it('says finalizing does not move the owner yet', () => {
+    expect(
+      finalizeRecoveryOperation({
+        requestId: REQUEST,
+        newOwner: NEW_WALLET,
+        contracts,
+      }).summary
+    ).toMatch(/second transaction/i)
+  })
+
+  it.each([
+    [
+      'approve',
+      () =>
+        approveRecoveryOperation({
+          requestId: REQUEST,
+          guardian: SIGNER,
+          newOwner: NEW_WALLET,
+          contracts,
+        }),
+    ],
+    [
+      'finalize',
+      () =>
+        finalizeRecoveryOperation({
+          requestId: REQUEST,
+          newOwner: NEW_WALLET,
+          contracts,
+        }),
+    ],
+    [
+      'apply',
+      () =>
+        applyRecoveryOperation({
+          requestId: REQUEST,
+          newOwner: NEW_WALLET,
+          contracts,
+        }),
+    ],
+  ])('names the full new owner in the %s summary', (_, build) => {
+    expect(build().summary).toContain(NEW_WALLET)
+  })
+
+  it('gives each recovery write its own id', () => {
+    const ids = [
+      openRecoveryOperation({
+        caller: SIGNER,
+        requestId: REQUEST,
+        newWallet: NEW_WALLET,
+        earliestLedger: 1,
+        contracts,
+      }),
+      approveRecoveryOperation({
+        requestId: REQUEST,
+        guardian: SIGNER,
+        newOwner: NEW_WALLET,
+      }),
+      cancelRecoveryOperation({ requestId: REQUEST }),
+      finalizeRecoveryOperation({ requestId: REQUEST, newOwner: NEW_WALLET }),
+      applyRecoveryOperation({ requestId: REQUEST, newOwner: NEW_WALLET }),
+    ].map((op) => op.id)
+    expect(new Set(ids).size).toBe(ids.length)
+  })
+})
+
+describe('cancel_scheduled_payment', () => {
+  const INTENT = '0f'.repeat(32)
+
+  it('is a smart account write the wallet authorizes as a signer', () => {
+    const op = cancelScheduledPaymentOperation({ intentId: INTENT })
+
+    expect(op.contractId).toBe(STELLAR_CONFIG.contracts.smartAccount)
+    expect(op.functionName).toBe('cancel_scheduled_payment')
+    expect(op.strategy).toBe('custom-account')
+    expect(op.args).toHaveLength(1)
+    expect(op.args[0].bytes().toString('hex')).toBe(INTENT)
+    expect(op.summary).toMatch(/permanently/)
+  })
+
+  it('accepts an id with a 0x prefix and upper-case hex', () => {
+    const op = cancelScheduledPaymentOperation({
+      intentId: `0x${INTENT.toUpperCase()}`,
+    })
+    expect(op.args[0].bytes().toString('hex')).toBe(INTENT)
+  })
+
+  it('refuses an id that is not 32 bytes', () => {
+    expect(() =>
+      cancelScheduledPaymentOperation({ intentId: 'ff'.repeat(31) })
+    ).toThrow('Intent ID must be 32 bytes encoded as 64 hex characters.')
   })
 })
 

@@ -19,6 +19,7 @@ import {
   getTreasuryName,
   getTreasuryNamesByOwner,
   listContacts,
+  listTreasuriesByContact,
   replaceGuardianContact,
   setTreasuryName,
   upsertContacts,
@@ -443,5 +444,71 @@ describe('listContacts bound', () => {
   it('lists every contact the limits allow', () => {
     const allowed = Object.values(CONTACT_LIMITS).reduce((a, b) => a + b, 0)
     expect(MAX_LISTED_CONTACTS).toBeGreaterThanOrEqual(allowed)
+  })
+})
+
+describe('listTreasuriesByContact', () => {
+  it('lists the treasuries that name the address a guardian or a signer', async () => {
+    await createTreasury(input({ smartAccountId: SMART2, ownerAddress: G5 }))
+    await upsertContacts(SMART, [{ address: G1, role: 'guardian', name: 'A' }])
+    await upsertContacts(SMART2, [{ address: G1, role: 'signer', name: 'B' }])
+
+    const listed = await listTreasuriesByContact(G1)
+
+    expect(listed.map((record) => record.smartAccountId).sort()).toEqual(
+      [SMART, SMART2].sort()
+    )
+  })
+
+  it('returns the registry record only, never a contact or treasury name', async () => {
+    await setTreasuryName(SMART, 'Acme Payroll')
+    await upsertContacts(SMART, [
+      { address: G1, role: 'guardian', name: 'Alice' },
+    ])
+
+    const [record] = await listTreasuriesByContact(G1)
+
+    expect(Object.keys(record).sort()).toEqual(
+      [
+        'createdAt',
+        'deployTxHash',
+        'executorAddress',
+        'intentRegistryId',
+        'ownerAddress',
+        'policyEngineId',
+        'recoveryManagerId',
+        'smartAccountId',
+        'splitAdapterId',
+        'transferAdapterId',
+      ].sort()
+    )
+    expect(JSON.stringify(record)).not.toMatch(/Alice|Acme/)
+  })
+
+  it('lists a treasury once when the address is both guardian and signer', async () => {
+    await upsertContacts(SMART, [
+      { address: G1, role: 'guardian', name: 'A' },
+      { address: G1, role: 'signer', name: 'A' },
+    ])
+    expect(await listTreasuriesByContact(G1)).toHaveLength(1)
+  })
+
+  it('leaves out a beneficiary, who has no role in the treasury', async () => {
+    await upsertContacts(SMART, [
+      { address: G1, role: 'beneficiary', name: 'Supplier' },
+    ])
+    expect(await listTreasuriesByContact(G1)).toEqual([])
+  })
+
+  it('leaves out the treasuries the address created, listed as its own', async () => {
+    await upsertContacts(SMART, [
+      { address: OWNER, role: 'signer', name: 'Me' },
+    ])
+    expect(await listTreasuriesByContact(OWNER)).toEqual([])
+  })
+
+  it('lists nothing for an address no creator named', async () => {
+    await upsertContacts(SMART, [{ address: G1, role: 'guardian', name: 'A' }])
+    expect(await listTreasuriesByContact(G2)).toEqual([])
   })
 })

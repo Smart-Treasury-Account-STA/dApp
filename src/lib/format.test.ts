@@ -187,6 +187,37 @@ describe('explainContractError — recovery manager guardian changes', () => {
   })
 })
 
+describe('explainContractError — recovery and guardian freeze', () => {
+  it.each([
+    [4005, 'A recovery request with this id already exists.'],
+    [4006, 'This recovery request was not found.'],
+    [4007, 'This guardian has already approved this recovery.'],
+    [4008, 'Not enough guardian approvals to finalize this recovery yet.'],
+    [4009, 'This recovery cannot be finalized yet: its delay has not passed.'],
+    [4010, 'This recovery was cancelled.'],
+    [4011, 'This recovery is already finalized.'],
+    [4012, 'This recovery already has the most approvals it can hold (20).'],
+    [
+      4013,
+      'The recovery would open with less than its 24-hour delay. Start it again.',
+    ],
+    [
+      4014,
+      'This guardian is not active yet: a new guardian counts about 24 hours after it is added.',
+    ],
+    [
+      4015,
+      'This wallet is neither an active guardian nor the recovery admin of this treasury.',
+    ],
+    [4020, 'A recovery needs at least one new signer.'],
+    [8009, 'This recovery is not finalized yet, so it cannot be applied.'],
+    [8010, 'This recovery was already applied.'],
+    [8012, 'There is no new guardian freeze request to apply.'],
+  ])('explains #%i', (code, message) => {
+    expect(explainContractError(`Error(Contract, #${code})`)).toBe(message)
+  })
+})
+
 describe('explainSmartAccountError', () => {
   it("resolves #3007 to smart_account's own DuplicateSigner meaning, not intent_registry's collision at the same code", () => {
     // intent_registry's IntentRegistryError also defines #3007 ("execution

@@ -10,7 +10,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { walletApprovalsLabel } from '@/lib/display'
+import { walletApprovalCountLabel } from '@/lib/display'
 import type { WriteOperation } from '@/lib/treasuryWrites'
 
 /**
@@ -18,13 +18,18 @@ import type { WriteOperation } from '@/lib/treasuryWrites'
  * a guardian recovery (`apply_recovery`) clears it, so with no active
  * guardian it is permanent. Confirming here stages the write; the shared
  * confirm dialog then shows its summary before anything is signed.
+ *
+ * A guardian's freeze is two transactions (`request_guardian_freeze`, then
+ * `apply_guardian_freeze`), so it passes `approvals={2}`.
  */
 export function FreezeDialog({
+  approvals = 1,
   onCancel,
   onConfirm,
   operation,
   staging,
 }: {
+  approvals?: number
   onCancel: () => void
   onConfirm: () => void
   /** The freeze to be signed, or null while the dialog is closed. */
@@ -64,7 +69,7 @@ export function FreezeDialog({
 
         <div className="border-muted flex flex-wrap items-center justify-between gap-3 border-t pt-4">
           <span className="text-muted-foreground text-[13px]">
-            {operation ? walletApprovalsLabel([operation]) : null}
+            {operation ? walletApprovalCountLabel(approvals) : null}
           </span>
           <Button
             className="h-11 rounded-[10px] px-5"

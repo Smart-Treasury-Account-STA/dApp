@@ -1,7 +1,9 @@
 import { xdr } from '@stellar/stellar-sdk'
+import { Buffer } from 'buffer'
 import {
   addressScVal,
   boolScVal,
+  bytesN32ScVal,
   contextTypeDefaultScVal,
   i128ScVal,
   signerDelegatedScVal,
@@ -416,5 +418,233 @@ export function applyThresholdChangeOperation({
     strategy: 'source-account',
     summary:
       'Apply the proposed number of guardian approvals a recovery needs. It takes effect at once, for recoveries already open too.',
+  }
+}
+
+// Guardian freeze and recovery (smart-contracts
+// `contracts/recovery_manager/src/lib.rs`, `contracts/smart_account/src/lib.rs`).
+// Every one is a `source-account` write: the guardian, the recovery admin or
+// whoever sends a permissionless call signs the transaction itself. The
+// recovery manager's own calls check `guardian.require_auth()`,
+// `caller.require_auth()` or its admin; `finalize_recovery` and the two
+// smart account `apply_*` calls check nobody, so anyone may send them.
+
+/** A 32-byte id given as 64 hex characters, with or without `0x`. */
+function hexBytes32(value: string, message: string): Buffer {
+  const hex = value.replace(/^0x/i, '')
+  if (!/^[0-9a-fA-F]{64}$/.test(hex)) throw new Error(message)
+  return Buffer.from(hex.toLowerCase(), 'hex')
+}
+
+function requestIdScVal(requestId: string): xdr.ScVal {
+  return bytesN32ScVal(
+    hexBytes32(
+      requestId,
+      'A recovery request id must be 32 bytes as 64 hex characters.'
+    )
+  )
+}
+
+/**
+ * `recovery_manager.request_guardian_freeze(guardian)`: an active guardian
+ * (#4015 otherwise) raises the freeze epoch. The treasury is not frozen by
+ * this call: `apply_guardian_freeze` on the smart account does that.
+ */
+export function requestGuardianFreezeOperation({
+  guardian,
+  contracts = STELLAR_CONFIG.contracts,
+}: {
+  guardian: string
+  contracts?: ContractSet
+}): WriteOperation {
+  return {
+    id: `request-guardian-freeze:${contracts.recoveryManager}:${guardian}`,
+    contractId: contracts.recoveryManager,
+    functionName: 'request_guardian_freeze',
+    args: [addressScVal(guardian)],
+    strategy: 'source-account',
+    summary: `As guardian ${guardian}, request a freeze of this treasury. It is not frozen until the request is applied, a second transaction anyone may send.`,
+  }
+}
+
+/**
+ * `smart_account.apply_guardian_freeze()`: permissionless. Freezes the
+ * treasury when the recovery manager's freeze epoch is above the last one
+ * applied (#8012 otherwise).
+ */
+export function applyGuardianFreezeOperation({
+  contracts = STELLAR_CONFIG.contracts,
+}: {
+  contracts?: ContractSet
+}): WriteOperation {
+  return {
+    id: `apply-guardian-freeze:${contracts.smartAccount}`,
+    contractId: contracts.smartAccount,
+    functionName: 'apply_guardian_freeze',
+    args: [],
+    strategy: 'source-account',
+    summary:
+      'Apply the freeze a guardian requested. Payments, splits and scheduled payments are refused. There is no unfreeze: only a guardian recovery can lift it.',
+  }
+}
+
+/**
+ * `recovery_manager.open_recovery`: the recovery admin or an active guardian
+ * (#4015) opens request `requestId`, which installs `newWallet` as the owner
+ * and the only signer once finalized and applied. The new rule has no
+ * policy: one signer needs none. `earliestLedger` must be at least 17,280
+ * ledgers after the ledger the call lands in (#4013), so the caller adds a
+ * margin to a ledger it has just read.
+ *
+ * A recovery replaces the owner and every context rule of the smart account,
+ * nothing else: the policy engine and recovery manager keep their admin,
+ * and the off-chain registry keeps its creator and names. The summary says
+ * so, because the confirm step is the last place to learn it.
+ */
+export function openRecoveryOperation({
+  caller,
+  requestId,
+  newWallet,
+  earliestLedger,
+  contracts = STELLAR_CONFIG.contracts,
+}: {
+  caller: string
+  requestId: string
+  newWallet: string
+  earliestLedger: number
+  contracts?: ContractSet
+}): WriteOperation {
+  return {
+    id: `open-recovery:${requestId}`,
+    contractId: contracts.recoveryManager,
+    functionName: 'open_recovery',
+    args: [
+      addressScVal(caller),
+      requestIdScVal(requestId),
+      addressScVal(newWallet),
+      xdr.ScVal.scvVec([signerDelegatedScVal(newWallet)]),
+      xdr.ScVal.scvMap([]),
+      u32ScVal(earliestLedger),
+    ],
+    strategy: 'source-account',
+    summary: `Open a recovery that makes ${newWallet} the owner and the only signer of this treasury: once it is applied, every other signer and rule is removed. It needs the guardians' approvals and can be finalized from ledger ${earliestLedger}, about 24 hours from now. The policy and recovery admins, the registry creator, the limits, the guardians and the names stay with the treasury creator.`,
+  }
+}
+
+/** `recovery_manager.approve_recovery(request_id, guardian)`, an active
+ * guardian only (#4004, #4014), once per request (#4007). */
+export function approveRecoveryOperation({
+  requestId,
+  guardian,
+  newOwner,
+  contracts = STELLAR_CONFIG.contracts,
+}: {
+  requestId: string
+  guardian: string
+  /** The request's `replacement_owner`, named in full in the summary. */
+  newOwner: string
+  contracts?: ContractSet
+}): WriteOperation {
+  return {
+    id: `approve-recovery:${requestId}:${guardian}`,
+    contractId: contracts.recoveryManager,
+    functionName: 'approve_recovery',
+    args: [requestIdScVal(requestId), addressScVal(guardian)],
+    strategy: 'source-account',
+    summary: `As guardian ${guardian}, approve recovery request ${requestId.replace(/^0x/i, '').slice(0, 8)}…, which makes ${newOwner} the owner and only signer. The approval counts while this wallet stays an active guardian.`,
+  }
+}
+
+/** `recovery_manager.cancel_recovery(request_id)`, the recovery admin only.
+ * The request stays on chain, cancelled: its id cannot be used again. */
+export function cancelRecoveryOperation({
+  requestId,
+  contracts = STELLAR_CONFIG.contracts,
+}: {
+  requestId: string
+  contracts?: ContractSet
+}): WriteOperation {
+  return {
+    id: `cancel-recovery:${requestId}`,
+    contractId: contracts.recoveryManager,
+    functionName: 'cancel_recovery',
+    args: [requestIdScVal(requestId)],
+    strategy: 'source-account',
+    summary:
+      'Cancel this recovery. The owner and signers stay the same, and the request cannot be reopened.',
+  }
+}
+
+/** `recovery_manager.finalize_recovery(request_id)`: permissionless, once
+ * the live approvals reach the threshold (#4008) and the delay has passed
+ * (#4009). It moves nothing on the treasury by itself.
+ *
+ * Approve, finalize and apply say the new owner becomes the only signer:
+ * build them only for a request `isAppShapedRecovery` accepts. */
+export function finalizeRecoveryOperation({
+  requestId,
+  newOwner,
+  contracts = STELLAR_CONFIG.contracts,
+}: {
+  requestId: string
+  newOwner: string
+  contracts?: ContractSet
+}): WriteOperation {
+  return {
+    id: `finalize-recovery:${requestId}`,
+    contractId: contracts.recoveryManager,
+    functionName: 'finalize_recovery',
+    args: [requestIdScVal(requestId)],
+    strategy: 'source-account',
+    summary: `Finalize this recovery, which makes ${newOwner} the owner and only signer. The owner and signers change only when it is applied, a second transaction anyone may send.`,
+  }
+}
+
+/** `smart_account.apply_recovery(request_id)`: permissionless, once the
+ * request is finalized (#8009), and once only (#8010). */
+export function applyRecoveryOperation({
+  requestId,
+  newOwner,
+  contracts = STELLAR_CONFIG.contracts,
+}: {
+  requestId: string
+  newOwner: string
+  contracts?: ContractSet
+}): WriteOperation {
+  return {
+    id: `apply-recovery:${requestId}`,
+    contractId: contracts.smartAccount,
+    functionName: 'apply_recovery',
+    args: [requestIdScVal(requestId)],
+    strategy: 'source-account',
+    summary: `Apply this finalized recovery: ${newOwner} becomes the treasury's owner and only signer, every other signer and rule is removed, and a freeze is lifted. A pause stays as it is.`,
+  }
+}
+
+/**
+ * `smart_account.cancel_scheduled_payment(intent_id)`: the smart account's
+ * own authorization, so a signer of one of its context rules approves it,
+ * as a payment. Refused while the treasury is paused (#8002) or frozen
+ * (#8003). The intent stays on chain, cancelled.
+ */
+export function cancelScheduledPaymentOperation({
+  intentId,
+  contracts = STELLAR_CONFIG.contracts,
+}: {
+  intentId: string
+  contracts?: ContractSet
+}): WriteOperation {
+  const bytes = hexBytes32(
+    intentId,
+    'Intent ID must be 32 bytes encoded as 64 hex characters.'
+  )
+  const hex = bytes.toString('hex')
+  return {
+    id: `cancel-scheduled-payment:${contracts.smartAccount}:${hex}`,
+    contractId: contracts.smartAccount,
+    functionName: 'cancel_scheduled_payment',
+    args: [bytesN32ScVal(bytes)],
+    strategy: 'custom-account',
+    summary: `Cancel scheduled payment ${hex.slice(0, 8)}… permanently. It never runs again; payments made now keep working.`,
   }
 }

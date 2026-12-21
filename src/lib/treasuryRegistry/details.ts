@@ -1,4 +1,14 @@
-import { and, asc, eq, isNotNull, notExists, sql } from 'drizzle-orm'
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  inArray,
+  isNotNull,
+  ne,
+  notExists,
+  sql,
+} from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 
 import {
@@ -7,13 +17,14 @@ import {
   isContactRole,
   normalizeDisplayName,
 } from '@/lib/contactFields'
-import { getDb } from '@/lib/db'
+import { getDb, toIsoString } from '@/lib/db'
 import { treasuries, treasuryContacts } from '@/lib/db/schema'
 import type {
   ContactInput,
   ContactRole,
   ContactWriteOutcome,
   TreasuryContact,
+  TreasuryRecord,
 } from '@/lib/treasuryRegistry/types'
 
 /**
@@ -264,4 +275,53 @@ export async function listContacts(
     .orderBy(asc(treasuryContacts.createdAt), asc(treasuryContacts.address))
     .limit(MAX_LISTED_CONTACTS)
   return rows
+}
+
+/** The most treasuries `listTreasuriesByContact` returns. */
+export const MAX_LISTED_MEMBER_TREASURIES = 100
+
+/**
+ * The treasuries whose creator named `address` as a guardian or a signer,
+ * newest first, each once; those it created are left out (My treasuries
+ * lists them as its own). A beneficiary has no role in a treasury and is
+ * not listed.
+ *
+ * Registry records only: no contact name and no treasury name, both the
+ * creator's. A contact is the creator's intent, not a role: the caller
+ * confirms each treasury on chain before showing it.
+ */
+export async function listTreasuriesByContact(
+  address: string
+): Promise<TreasuryRecord[]> {
+  const rows = await getDb()
+    .selectDistinct({
+      smartAccountId: treasuries.smartAccountId,
+      policyEngineId: treasuries.policyEngineId,
+      intentRegistryId: treasuries.intentRegistryId,
+      recoveryManagerId: treasuries.recoveryManagerId,
+      transferAdapterId: treasuries.transferAdapterId,
+      splitAdapterId: treasuries.splitAdapterId,
+      ownerAddress: treasuries.ownerAddress,
+      executorAddress: treasuries.executorAddress,
+      deployTxHash: treasuries.deployTxHash,
+      createdAt: treasuries.createdAt,
+    })
+    .from(treasuries)
+    .innerJoin(
+      treasuryContacts,
+      eq(treasuryContacts.smartAccountId, treasuries.smartAccountId)
+    )
+    .where(
+      and(
+        eq(treasuryContacts.address, address),
+        inArray(treasuryContacts.role, ['guardian', 'signer']),
+        ne(treasuries.ownerAddress, address)
+      )
+    )
+    .orderBy(desc(treasuries.createdAt), asc(treasuries.smartAccountId))
+    .limit(MAX_LISTED_MEMBER_TREASURIES)
+  return rows.map(({ createdAt, ...rest }) => ({
+    ...rest,
+    createdAt: toIsoString(createdAt),
+  }))
 }

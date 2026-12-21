@@ -34,6 +34,8 @@ import {
   footerPayment,
   nextPaymentJob,
 } from '@/features/access/card-footer'
+import { useMemberTreasuries } from '@/features/access/member-treasuries'
+import type { MemberListing } from '@/features/access/member-treasuries'
 import {
   sortBalance,
   sortByTokenBalance,
@@ -50,13 +52,17 @@ import {
   useScheduledIntent,
   useTreasurySnapshot,
 } from '@/features/treasury/queries'
-import { useMyTreasuryNames } from '@/features/treasury/use-treasury-names'
+import {
+  useMyTreasuryNames,
+  useSessionFor,
+} from '@/features/treasury/use-treasury-names'
 import {
   DEPLOY_NOT_CONFIGURED,
   DEPLOY_NOT_CONFIGURED_MESSAGE,
 } from '@/lib/deployConfig'
 import type { ContractSet } from '@/lib/env'
 import { treasuryHref, treasuryLabel } from '@/lib/shell'
+import type { MemberRole } from '@/lib/shell'
 import { supportedTokens } from '@/lib/tokens'
 import type { Token } from '@/lib/tokens'
 import { toContractSet } from '@/lib/treasuryRegistry/types'
@@ -67,6 +73,7 @@ import { useWallet } from '@/providers/wallet-provider'
 const createButtonClass = 'h-11 rounded-[10px] px-[18px]'
 
 const EMPTY_TREASURIES: readonly TreasuryRecord[] = []
+const OWNER_ROLES: readonly MemberRole[] = ['Owner']
 
 function CardBalance({
   contracts,
@@ -160,16 +167,19 @@ function CardFooter({
 
 /** One treasury, as a `Treasuries.dc.html` card. The name is the title once
  * the session shows it, else the short address. Listed because the registry
- * has the connected wallet as its owner. */
+ * has the connected wallet as its owner, or because the chain confirmed the
+ * roles a creator named it for (`member-treasuries.ts`). */
 function TreasuryCard({
   name,
   now,
   record,
+  roles,
   source,
 }: {
   name: string | undefined
   now: Date
   record: TreasuryRecord
+  roles: readonly MemberRole[]
   source: string
 }) {
   const contracts = useMemo(
@@ -201,7 +211,9 @@ function TreasuryCard({
         />
       </div>
       <div className="flex flex-wrap gap-1.5">
-        <RoleBadge role="Owner" size="md" />
+        {roles.map((role) => (
+          <RoleBadge key={role} role={role} size="md" />
+        ))}
       </div>
       <div className="border-muted flex flex-col gap-2 border-y py-3.5">
         {supportedTokens().map((token) => (
@@ -350,8 +362,77 @@ const EMPTY_FEATURES = [
 ]
 
 /**
+ * What the "sign for or protect" listing says under the cards: how to turn
+ * it on, that it is still looking, or what it could not read. Silent once
+ * everything was read.
+ */
+function MemberListingNote({
+  hasTreasuries,
+  listing,
+  sessionAvailable,
+}: {
+  hasTreasuries: boolean
+  listing: MemberListing
+  sessionAvailable: boolean
+}) {
+  const { wallet } = useWallet()
+  const { open } = useSessionFor(wallet.address)
+  const [busy, setBusy] = useState(false)
+
+  if (listing.status === 'off') {
+    if (!sessionAvailable) return null
+    return (
+      <p className="text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+        Sign in to also list the treasuries you sign for or protect, where their
+        creator named this wallet.
+        <Button
+          className="h-7 px-2 text-xs"
+          disabled={busy}
+          onClick={() => {
+            setBusy(true)
+            void open().finally(() => setBusy(false))
+          }}
+          type="button"
+          size="sm"
+          variant="ghost"
+        >
+          Sign in
+        </Button>
+      </p>
+    )
+  }
+  if (listing.status === 'error') {
+    return (
+      <p className="text-warning text-xs">
+        Could not load the treasuries you sign for or protect.
+      </p>
+    )
+  }
+  if (listing.status === 'loading' && hasTreasuries) {
+    return (
+      <p className="text-muted-foreground text-xs">
+        Looking for the treasuries you sign for or protect…
+      </p>
+    )
+  }
+  if (listing.unchecked > 0) {
+    return (
+      <p className="text-warning text-xs">
+        {listing.unchecked === 1
+          ? 'Could not check 1 treasury where you were named a guardian or signer.'
+          : `Could not check ${listing.unchecked} treasuries where you were named a guardian or signer.`}{' '}
+        Reload the page to try again.
+      </p>
+    )
+  }
+  return null
+}
+
+/**
  * My treasuries, as `Treasuries.dc.html` and `TreasuriesEmpty.dc.html`:
- * the treasuries the connected wallet owns, and Create treasury.
+ * the treasuries the connected wallet owns, those it signs for or protects
+ * (once a session lets the server read the creators' contacts, each
+ * confirmed on chain), and Create treasury.
  *
  * Create treasury opens the wizard at `/treasuries/new`.
  */
@@ -378,12 +459,31 @@ export function TreasuryList() {
     tokens.find((token) => token.contractId === sortContractId) ?? null
 
   const treasuries = treasuriesQuery.data ?? EMPTY_TREASURIES
-  const hasTreasuries = wallet.address !== null && treasuries.length > 0
+  const members = useMemberTreasuries(wallet.address, treasuries)
+  const listed = useMemo(
+    () => [...treasuries, ...members.treasuries.map(({ record }) => record)],
+    [treasuries, members.treasuries]
+  )
+  const rolesById = useMemo(
+    () =>
+      new Map<string, readonly MemberRole[]>([
+        ...treasuries.map(
+          (record) => [record.smartAccountId, OWNER_ROLES] as const
+        ),
+        ...members.treasuries.map(
+          ({ record, roles }) => [record.smartAccountId, roles] as const
+        ),
+      ]),
+    [treasuries, members.treasuries]
+  )
+  const hasTreasuries = wallet.address !== null && listed.length > 0
   const sortedTreasuries = useSortedTreasuries(
     wallet.address,
-    treasuries,
+    listed,
     sortToken
   )
+  const { available: sessionAvailable } = useSessionFor(wallet.address)
+  const membersLoading = members.status === 'loading'
 
   return (
     <div className="bg-background text-foreground min-h-screen">
@@ -409,9 +509,7 @@ export function TreasuryList() {
               </>
             ) : undefined
           }
-          // Signer and guardian roles are not listed until slice 4, so this
-          // says "own" where the mockup says "own, sign for or protect".
-          subtitle="Treasuries you own."
+          subtitle="Treasuries you own, sign for or protect."
         >
           My treasuries
         </PageHeading>
@@ -426,8 +524,8 @@ export function TreasuryList() {
                 Connect your wallet
               </h2>
               <p className="text-neutral m-0 text-[15px] leading-relaxed">
-                Connect a wallet to see the treasuries it owns, or create a new
-                one.
+                Connect a wallet to see the treasuries it owns, signs for or
+                protects, or create a new one.
               </p>
             </div>
             <Button
@@ -440,6 +538,10 @@ export function TreasuryList() {
           </section>
         ) : treasuriesQuery.isPending ? (
           <p className="text-muted-foreground text-sm">Loading…</p>
+        ) : !hasTreasuries && membersLoading ? (
+          <p className="text-muted-foreground text-sm">
+            Looking for the treasuries you sign for or protect…
+          </p>
         ) : treasuriesQuery.isError ? (
           <p className="text-warning text-sm">
             {treasuriesQuery.error instanceof Error
@@ -454,6 +556,7 @@ export function TreasuryList() {
                 name={namesQuery.data?.[treasury.smartAccountId]}
                 now={now}
                 record={treasury}
+                roles={rolesById.get(treasury.smartAccountId) ?? OWNER_ROLES}
                 source={wallet.address as string}
               />
             ))}
@@ -492,6 +595,14 @@ export function TreasuryList() {
             </div>
           </section>
         )}
+
+        {wallet.address && !treasuriesQuery.isPending ? (
+          <MemberListingNote
+            hasTreasuries={hasTreasuries}
+            listing={members}
+            sessionAvailable={sessionAvailable}
+          />
+        ) : null}
 
         {wallet.address && DEPLOY_NOT_CONFIGURED ? (
           <p className="text-muted-foreground text-xs">

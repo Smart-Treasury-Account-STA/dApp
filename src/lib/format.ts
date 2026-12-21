@@ -170,6 +170,23 @@ export function explainContractError(message: string) {
     4017: 'No change to the guardian approvals is proposed.',
     4018: 'The delay of about 24 hours has not passed yet.',
     4021: 'Recovery would need more guardians than this treasury would have.',
+    // recovery_manager's recovery requests and guardian freeze.
+    4005: 'A recovery request with this id already exists.',
+    4006: 'This recovery request was not found.',
+    4007: 'This guardian has already approved this recovery.',
+    4008: 'Not enough guardian approvals to finalize this recovery yet.',
+    4009: 'This recovery cannot be finalized yet: its delay has not passed.',
+    4010: 'This recovery was cancelled.',
+    4011: 'This recovery is already finalized.',
+    4012: 'This recovery already has the most approvals it can hold (20).',
+    4013: 'The recovery would open with less than its 24-hour delay. Start it again.',
+    4014: 'This guardian is not active yet: a new guardian counts about 24 hours after it is added.',
+    4015: 'This wallet is neither an active guardian nor the recovery admin of this treasury.',
+    4020: 'A recovery needs at least one new signer.',
+    // smart_account's side of a recovery and of a guardian freeze.
+    8009: 'This recovery is not finalized yet, so it cannot be applied.',
+    8010: 'This recovery was already applied.',
+    8012: 'There is no new guardian freeze request to apply.',
   }
   return errors[code] ?? `Contract rejected with code #${code}.`
 }
