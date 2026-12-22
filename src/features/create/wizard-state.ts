@@ -118,6 +118,7 @@ export function pageState({
   connected,
   deployNotConfigured,
   draft,
+  restoring,
   sessionAvailable,
   sessionError,
 }: {
@@ -125,11 +126,14 @@ export function pageState({
   connected: boolean
   deployNotConfigured: boolean
   draft: CreateDraft | null
+  /** The wallet of the last visit is being reconnected after a reload. */
+  restoring: boolean
   /** Undefined while the probe is still running. */
   sessionAvailable: boolean | undefined
   /** The probe failed and there is no earlier answer to fall back on. */
   sessionError: boolean
 }): PageState {
+  if (restoring) return { kind: 'loading' }
   if (!connected) return { kind: 'connect' }
   if (!canSignIn) return { kind: 'refuse' }
   if (deployNotConfigured) {

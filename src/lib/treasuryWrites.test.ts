@@ -2,6 +2,7 @@ import { Address, xdr } from '@stellar/stellar-sdk'
 import { describe, expect, it } from 'vitest'
 
 import { STELLAR_CONFIG } from '@/config'
+import { supportedTokens } from '@/lib/tokens'
 
 import {
   addContextRuleOperation,
@@ -34,6 +35,7 @@ import {
 
 const SIGNER = 'GAK3XILRBYBMBOCZMSLL2CLR6WPQLEIOC6ZCYYPTE4OIAX3PCFFO2YMU'
 const ASSET = 'CCOUVA654JH2V6B7LNTKHJP5DF3QA553RS2IIWXSGPDFH2N3QILIVU5L'
+const [USDC, XLM] = supportedTokens().map((token) => token.contractId)
 
 describe('smart_account write descriptors', () => {
   it('routes add_signer through the custom-account strategy', () => {
@@ -50,6 +52,28 @@ describe('smart_account write descriptors', () => {
 
     expect(op.functionName).toBe('remove_signer')
     expect(op.args.map((arg: xdr.ScVal) => arg.u32())).toEqual([0, 3])
+  })
+
+  it('names the signer added, never the context rule', () => {
+    const op = addSignerOperation({ contextRuleId: 4, signerAddress: SIGNER })
+
+    expect(op.summary).toBe(`Add ${SIGNER} as a signer.`)
+  })
+
+  it('names the signer removed when the page knows its address', () => {
+    const op = removeSignerOperation({
+      contextRuleId: 4,
+      signerId: 3,
+      signerAddress: SIGNER,
+    })
+
+    expect(op.summary).toBe(`Remove ${SIGNER} as a signer.`)
+  })
+
+  it('never names a signer id or a context rule when it does not', () => {
+    const op = removeSignerOperation({ contextRuleId: 4, signerId: 3 })
+
+    expect(op.summary).toBe('Remove this signer.')
   })
 
   it('builds add_context_rule with a Default context type and a single delegated signer', () => {
@@ -175,28 +199,125 @@ describe('policy_engine write descriptors', () => {
     expect(keys).toEqual(['enabled', 'max_single_transfer'])
   })
 
-  it('confirms the cap in the asset unit and in the base units it sends', () => {
+  it('states a limit in its token, without base units or contract id', () => {
+    const op = setAssetRuleOperation({
+      asset: USDC,
+      enabled: true,
+      maxSingleTransfer: '100000000000',
+      unit: { decimals: 7, symbol: 'USDC' },
+    })
+
+    expect(op.summary).toBe('Set the USDC limit to 10,000.00 USDC per payment.')
+    expect(op.args[1].map()?.[1].val().i128().lo().toString()).toBe(
+      '100000000000'
+    )
+  })
+
+  it('names a supported token by its own symbol, whatever the unit says', () => {
+    const op = setAssetRuleOperation({
+      asset: XLM,
+      enabled: true,
+      maxSingleTransfer: '55000000',
+      unit: { decimals: 7, symbol: 'native' },
+    })
+
+    expect(op.summary).toBe('Set the XLM limit to 5.50 XLM per payment.')
+  })
+
+  it('keeps every digit of a limit below the cent, as it is signed', () => {
+    const op = setAssetRuleOperation({
+      asset: USDC,
+      enabled: true,
+      maxSingleTransfer: '50000',
+      unit: { decimals: 7, symbol: 'USDC' },
+    })
+
+    expect(op.summary).toBe('Set the USDC limit to 0.005 USDC per payment.')
+  })
+
+  it('names another token by the symbol its unit carries', () => {
     const op = setAssetRuleOperation({
       asset: ASSET,
       enabled: true,
       maxSingleTransfer: '55000000',
-      unit: { decimals: 7, symbol: 'XLM' },
+      unit: { decimals: 7, symbol: 'FOO' },
+    })
+
+    expect(op.summary).toBe('Set the FOO limit to 5.50 FOO per payment.')
+  })
+
+  it('names a token by its full address when its symbol is unknown', () => {
+    // The create runner falls back to the contract id as the symbol.
+    const op = setAssetRuleOperation({
+      asset: ASSET,
+      enabled: true,
+      maxSingleTransfer: '55000000',
+      unit: { decimals: 7, symbol: ASSET },
     })
 
     expect(op.summary).toBe(
-      `Enable ${ASSET} with a single-transfer cap of 5.5 XLM (55000000 units).`
+      `Set the limit of token ${ASSET} to 5.50 per payment.`
     )
-    expect(op.args[1].map()?.[1].val().i128().lo().toString()).toBe('55000000')
   })
 
   it('disables an asset without needing its unit, at a zero cap', () => {
     // Disabling is the write most needed when an asset misbehaves, including
     // one whose decimals() cannot be read, so it must not depend on them.
-    const op = setAssetRuleOperation({ asset: ASSET, enabled: false })
+    const op = setAssetRuleOperation({ asset: USDC, enabled: false })
 
-    expect(op.summary).toBe(`Disable ${ASSET} for all transfers.`)
+    expect(op.summary).toBe('Turn off payments in USDC.')
     expect(op.args[1].map()?.[1].val().i128().lo().toString()).toBe('0')
   })
+
+  it('disables an unknown asset by its full address', () => {
+    const op = setAssetRuleOperation({ asset: ASSET, enabled: false })
+
+    expect(op.summary).toBe(`Turn off payments in token ${ASSET}.`)
+  })
+
+  it('names the recipient allowed by its full address', () => {
+    const op = setRecipientAllowedOperation({
+      recipient: SIGNER,
+      allowed: true,
+    })
+
+    expect(op.summary).toBe(`Allow payments to ${SIGNER}.`)
+  })
+
+  it('names the recipient by its contact name when the page has one', () => {
+    const op = setRecipientAllowedOperation({
+      recipient: SIGNER,
+      allowed: true,
+      label: 'Payroll',
+    })
+
+    expect(op.summary).toBe(`Allow payments to Payroll (${SIGNER}).`)
+  })
+
+  it('names the recipient stopped', () => {
+    const op = setRecipientAllowedOperation({
+      recipient: SIGNER,
+      allowed: false,
+    })
+
+    expect(op.summary).toBe(`Stop payments to ${SIGNER}.`)
+  })
+
+  it.each([
+    ['transfer', true, 'Turn on single, scheduled and recurring payments.'],
+    ['transfer', false, 'Turn off single, scheduled and recurring payments.'],
+    ['split', true, 'Turn on payments to several beneficiaries.'],
+    ['split', false, 'Turn off payments to several beneficiaries.'],
+    ['mint', true, 'Turn on the mint operation.'],
+    ['mint', false, 'Turn off the mint operation.'],
+  ] as const)(
+    'names the %s operation in plain words (allowed: %s)',
+    (operation, allowed, summary) => {
+      expect(setOperationAllowedOperation({ operation, allowed }).summary).toBe(
+        summary
+      )
+    }
+  )
 
   it('carries the operation symbol and the allowed flag', () => {
     const op = setOperationAllowedOperation({
@@ -567,6 +688,6 @@ describe('summaries', () => {
     expect(
       setOperationAllowedOperation({ operation: 'transfer', allowed: false })
         .summary
-    ).toMatch(/disable/i)
+    ).toMatch(/turn off/i)
   })
 })

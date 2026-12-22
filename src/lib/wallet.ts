@@ -151,8 +151,15 @@ export async function selectWalletThroughModal(
   })
 }
 
+/** The address a kit's `getAddress` answered with, in either of its shapes. */
+function addressFrom(result: WalletAddressResult): string | null {
+  return typeof result === 'string'
+    ? result
+    : (result.address ?? result.publicKey ?? null)
+}
+
 /**
- * Opens the wallet selection modal and returns the connected wallet.
+ * A kit for the configured network with `selectedWalletId` selected.
  *
  * The kit is constructed for the configured network, the same passphrase
  * `signTransaction` and `signAuthEntry` pass on every call. The kit's own
@@ -161,18 +168,27 @@ export async function selectWalletThroughModal(
  * `WalletNetwork.TESTNET`, which left the kit advertising testnet to wallet
  * modules while the app built and signed mainnet transactions.
  */
-export async function connectWallet(): Promise<WalletState> {
+async function createKit(
+  selectedWalletId?: string
+): Promise<{ kit: WalletKit; selectedWalletId: string }> {
   const kitModule =
     (await import('@creit.tech/stellar-wallets-kit')) as unknown as WalletKitModule
-  const modules = walletModules(kitModule)
-  const selectedWalletId =
-    kitModule.FREIGHTER_ID ?? kitModule.WalletType?.freighter ?? 'freighter'
-
+  const walletId =
+    selectedWalletId ??
+    kitModule.FREIGHTER_ID ??
+    kitModule.WalletType?.freighter ??
+    'freighter'
   const kit = new kitModule.StellarWalletsKit({
     network: STELLAR_CONFIG.networkPassphrase,
-    selectedWalletId,
-    modules,
+    selectedWalletId: walletId,
+    modules: walletModules(kitModule),
   })
+  return { kit, selectedWalletId: walletId }
+}
+
+/** Opens the wallet selection modal and returns the connected wallet. */
+export async function connectWallet(): Promise<WalletState> {
+  const { kit, selectedWalletId } = await createKit()
 
   kitHandle = { kit, selectedWalletId }
 
@@ -181,16 +197,58 @@ export async function connectWallet(): Promise<WalletState> {
     kitHandle = { kit, selectedWalletId: pickedWalletId }
   }
 
-  const addressResult = await fromWallet(() => kit.getAddress())
-  const address =
-    typeof addressResult === 'string'
-      ? addressResult
-      : (addressResult.address ?? addressResult.publicKey ?? null)
+  const address = addressFrom(await fromWallet(() => kit.getAddress()))
 
   return {
     address,
     walletName: kitHandle.selectedWalletId ?? 'Stellar wallet',
     connected: Boolean(address),
+  }
+}
+
+/** How long a silent restore may take before the page stops waiting for it.
+ * Above freighter-api's own 2 s timeouts on its connection check and its
+ * address read, so those answer first when the extension is missing. */
+const RESTORE_TIMEOUT_MS = 4_000
+
+/**
+ * Reconnects `walletId` after a reload without any window: the address is
+ * read with `skipRequestAccess`, the same silent read `getConnectedAddress`
+ * polls with. Only call it for a wallet `readRestorableWallet` accepts;
+ * other wallets ignore the flag and may open a window.
+ *
+ * Resolves with the wallet, or null when the extension is missing, locked,
+ * no longer allows this site, or does not answer in time. Never throws.
+ *
+ * The kit becomes the connected one only if none is connected by then: a
+ * connect the person made meanwhile must keep its own kit, or signatures
+ * would go to the wrong wallet module.
+ */
+export async function restoreWallet(
+  walletId: string
+): Promise<WalletState | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timedOut = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), RESTORE_TIMEOUT_MS)
+  })
+  try {
+    const restore = async () => {
+      const { kit } = await createKit(walletId)
+      const address = addressFrom(
+        await kit.getAddress({ skipRequestAccess: true })
+      )
+      return address ? { kit, address } : null
+    }
+    const restored = await Promise.race([restore(), timedOut])
+    if (!restored) return null
+    if (!kitHandle) {
+      kitHandle = { kit: restored.kit, selectedWalletId: walletId }
+    }
+    return { address: restored.address, walletName: walletId, connected: true }
+  } catch {
+    return null
+  } finally {
+    clearTimeout(timer)
   }
 }
 
@@ -227,12 +285,9 @@ export function disconnectWallet() {
 export async function getConnectedAddress(): Promise<string | null> {
   if (!kitHandle?.kit) return null
   try {
-    const addressResult = await kitHandle.kit.getAddress({
-      skipRequestAccess: true,
-    })
-    return typeof addressResult === 'string'
-      ? addressResult
-      : (addressResult.address ?? addressResult.publicKey ?? null)
+    return addressFrom(
+      await kitHandle.kit.getAddress({ skipRequestAccess: true })
+    )
   } catch {
     return null
   }

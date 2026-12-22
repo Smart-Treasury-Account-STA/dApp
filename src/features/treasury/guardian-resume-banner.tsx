@@ -12,6 +12,7 @@ import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Field, FieldError, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
+import { membersAddHref } from '@/features/members/add-request'
 import { useStagedWrite } from '@/features/security/use-staged-write'
 import { WriteConfirmDialog } from '@/features/treasury/components/write-confirm-dialog'
 import {
@@ -35,7 +36,6 @@ import {
 } from '@/features/treasury/treasuryRegistryClient'
 import { useSessionFor } from '@/features/treasury/use-treasury-names'
 import { walletApprovalsLabel } from '@/lib/display'
-import { treasuryHref } from '@/lib/shell'
 import { simulationSourceAddress } from '@/lib/simulationSource'
 import { checkIsGuardian, loadRecoveryState } from '@/lib/stellarClient'
 import { addGuardianOperation } from '@/lib/treasuryWrites'
@@ -247,7 +247,7 @@ export function GuardianResumeBanner() {
           <div>
             <Link
               className="text-info underline"
-              href={treasuryHref(record.smartAccountId, 'members')}
+              href={membersAddHref(record.smartAccountId, 'guardian')}
             >
               Add guardians
             </Link>
@@ -405,7 +405,7 @@ export function GuardianResumeBanner() {
       <WriteConfirmDialog
         description={
           writes.pending
-            ? `${walletApprovalsLabel([writes.pending.operation])}. Signed as the transaction source with this wallet, not as a SmartAccount authorization entry.`
+            ? walletApprovalsLabel([writes.pending.operation])
             : null
         }
         onCancel={writes.cancel}

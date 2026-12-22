@@ -41,6 +41,7 @@ const base = {
   connected: true,
   deployNotConfigured: false,
   draft: null,
+  restoring: false,
   sessionAvailable: true,
   sessionError: false,
 }
@@ -196,6 +197,12 @@ describe('usableDraft and loadDraft', () => {
 })
 
 describe('pageState', () => {
+  it('waits while a wallet is being restored, rather than asking to connect', () => {
+    expect(pageState({ ...base, restoring: true, connected: false })).toEqual({
+      kind: 'loading',
+    })
+  })
+
   it('follows the order of the spec', () => {
     expect(pageState({ ...base, connected: false })).toEqual({
       kind: 'connect',

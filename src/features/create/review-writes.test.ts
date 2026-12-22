@@ -56,7 +56,7 @@ describe('reviewWrites', () => {
       UNITS
     )
     expect(writes?.at(-1)?.summary).toBe(
-      `Enable ${USDC} with a single-transfer cap of 500 USDC (5000000000 units).`
+      'Set the USDC limit to 500.00 USDC per payment.'
     )
   })
 

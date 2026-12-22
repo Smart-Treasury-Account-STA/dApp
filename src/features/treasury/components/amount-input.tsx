@@ -5,12 +5,8 @@ import { useEffect, useId, useState } from 'react'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { useAssetUnit } from '@/features/treasury/queries'
-import {
-  assetUnitProblem,
-  describeAmount,
-  formatAmount,
-  readAmountField,
-} from '@/lib/amount'
+import { assetUnitProblem, formatAmount, readAmountField } from '@/lib/amount'
+import { formatExactTokenAmount } from '@/lib/display'
 import { cn } from '@/lib/utils'
 
 /**
@@ -71,11 +67,13 @@ export function AmountInput({
     onError?.(error)
   }, [error, onError])
 
+  // The amount read back exactly, grouped ("10,000.00 USDC"): never cut to
+  // the cent, and no base units, which mean nothing to the operator.
   const hint =
     error ??
     problem ??
     (unit.state.status === 'ready' && field.units !== ''
-      ? describeAmount(BigInt(field.units), unit.state.unit)
+      ? `${formatExactTokenAmount(BigInt(field.units), unit.state.unit.decimals)} ${unit.state.unit.symbol}`
       : null)
 
   return (

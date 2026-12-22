@@ -248,7 +248,7 @@ export function RevokeDialog({
       ? progress.failed === 1
         ? '1 scheduled payment could not be cancelled and may still run.'
         : `${progress.failed} scheduled payments could not be cancelled and may still run.`
-      : 'Each one is its own transaction, signed with this wallet as a SmartAccount authorization entry.'
+      : 'One wallet approval per scheduled payment.'
 
   return (
     <Dialog onOpenChange={(next) => !next && close()} open={intents !== null}>

@@ -29,7 +29,7 @@ const panelClass =
   'border-border bg-card flex flex-col items-center gap-5 rounded-[18px] border px-10 py-14 text-center max-sm:px-5'
 
 export default function NewTreasuryPage() {
-  const { disconnect, wallet } = useWallet()
+  const { disconnect, restoring, wallet } = useWallet()
   const connectWallet = useConnectWallet()
   const session = useRelayerSessionProbe()
 
@@ -53,6 +53,7 @@ export default function NewTreasuryPage() {
     connected: wallet.address !== null,
     deployNotConfigured: DEPLOY_NOT_CONFIGURED,
     draft,
+    restoring,
     sessionAvailable: session.data ? session.data.available : undefined,
     sessionError: session.isError && !session.data,
   })

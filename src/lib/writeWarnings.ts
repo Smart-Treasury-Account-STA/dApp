@@ -1,3 +1,5 @@
+import { xdr } from '@stellar/stellar-sdk'
+
 import { computeWeakestRule, findAuthorizingPath } from '@/lib/treasurySecurity'
 import type { WriteOperation } from '@/lib/treasuryWrites'
 import type { ContextRule } from '@/types'
@@ -17,6 +19,22 @@ export type WarningContext = {
   /** The latest ledger, so a rule past its `valid_until` is not counted as
    * a way to sign. Unknown means no rule is treated as expired. */
   currentLedger?: number
+}
+
+/** The bool a write passes, or null when the value is not one. */
+function boolArg(value: xdr.ScVal | undefined): boolean | null {
+  return value?.switch() === xdr.ScValType.scvBool() ? value.b() : null
+}
+
+/** The `enabled` field of `set_asset_rule`'s AssetRule struct, or null. */
+function assetRuleEnabled(rule: xdr.ScVal | undefined): boolean | null {
+  if (rule?.switch() !== xdr.ScValType.scvMap()) return null
+  const entry = (rule.map() ?? []).find(
+    (field) =>
+      field.key().switch() === xdr.ScValType.scvSymbol() &&
+      field.key().sym().toString() === 'enabled'
+  )
+  return boolArg(entry?.val())
 }
 
 /**
@@ -39,17 +57,18 @@ export function collectWriteWarnings(
   ) {
     warnings.push({
       severity: 'warn',
-      // "admin", not "signer": policy_engine and recovery_manager gate their
+      // Owner, not signer: policy_engine and recovery_manager gate their
       // writes on a plain `Address::require_auth()` against their own admin
       // key, with no involvement from the SmartAccount's context rules -- so
-      // being a signer on a rule grants nothing here. The owner is named as
-      // the reference because under this project's Tier 1 deploy the owner,
-      // policy admin and recovery admin are the same key; that is a property
-      // of how these treasuries are deployed, not something the contracts
-      // enforce, hence the hedge rather than a flat "you are not the admin".
-      message: `This write is authorized by the target contract's own admin key, not by the SmartAccount's signers. The connected wallet is not the treasury owner${
+      // being a signer on a rule grants nothing here. The owner is named
+      // because under this project's Tier 1 deploy the owner, policy admin
+      // and recovery admin are the same key; that is a property of how these
+      // treasuries are deployed, not something the contracts enforce, hence
+      // "on a treasury set up this way". Simulation does not check the admin
+      // signature, so the rejection comes on-chain, after the fee.
+      message: `The connected wallet is not the treasury owner${
         context.ownerAddress ? ` (${context.ownerAddress})` : ''
-      }, which is also the policy and recovery admin on a treasury deployed this way. Simulation cannot check this: it will be rejected on-chain after you sign, and the fee is still charged.`,
+      }. On a treasury set up this way, only the owner's wallet can approve this change: being a signer does not count. This cannot be checked before you sign, so the network will reject it afterwards and the fee is still charged.`,
     })
   }
 
@@ -67,8 +86,9 @@ export function collectWriteWarnings(
   }
 
   if (
+    // Read from the call itself, never from the summary's wording.
     operation.functionName === 'set_operation_allowed' &&
-    /Disable/.test(operation.summary)
+    boolArg(operation.args[1]) === false
   ) {
     warnings.push({
       severity: 'warn',
@@ -79,7 +99,7 @@ export function collectWriteWarnings(
 
   if (
     operation.functionName === 'set_asset_rule' &&
-    /Disable/.test(operation.summary)
+    assetRuleEnabled(operation.args[1]) === false
   ) {
     warnings.push({
       severity: 'warn',
@@ -96,6 +116,15 @@ export function collectWriteWarnings(
     // means this check never fails open just because the address list came
     // back empty.
     if (policyCount === 0 && signerCount >= 1) {
+      // With no threshold policy every signer on the rule, the new one
+      // included, must co-sign whatever it authorizes. A Default rule
+      // authorizes everything, removals included; any other context is
+      // narrower, and the message does not claim more. `startsWith`, as in
+      // `coversSmartAccountCall`: the raw enum arrives stringified.
+      const wallets = signerCount + 1
+      const scope = context.targetRule.contextType.startsWith('Default')
+        ? 'every payment and every other action, even removing a signer,'
+        : 'every action this rule allows'
       warnings.push({
         // "block", not "warn": `smartAccountAuthPayload` signs exactly one
         // authorization entry per submission, so the rule this creates is
@@ -105,8 +134,9 @@ export function collectWriteWarnings(
         // anyway (the fix is reachable off-dApp, by co-signing with both
         // keys from a script), so the block informs rather than traps.
         severity: 'block',
-        message:
-          'This rule has no threshold policy: adding this signer means every signer on the rule — including this new one — must co-sign every future action under it, including removals. Set a threshold first if you want N-of-M instead of all-of-N.',
+        message: `Adding this signer means ${scope} will need ${
+          wallets === 2 ? 'both wallets' : `all ${wallets} wallets`
+        }' approval, and this app can only collect one. If fewer approvals should be enough, set that up before adding the signer.`,
       })
     }
   }
@@ -154,20 +184,23 @@ export function collectWriteWarnings(
     )
 
     if (path.rules.length > 0 && path.soleSignerRule === null) {
-      const many = path.rules.length > 1
-      const ruleList = path.rules
-        .map((rule) => `${rule.id} · ${rule.name}`)
-        .join(', ')
-
       warnings.push(
         path.blocked
           ? {
+              // Every rule this wallet is on requires all of its signers
+              // (no policy), and this dApp submits one signature per
+              // transaction: the contract rejects it (#3002) after signing.
+              // The way out is co-signing off-dApp or a threshold policy.
               severity: 'block',
-              message: `This wallet is only registered on ${many ? 'rules' : 'rule'} ${ruleList}, ${many ? 'each of which requires' : 'which requires'} every one of its signers to co-sign. This dApp submits one signature per transaction, so this write will be rejected on-chain (#3002) after you sign it. Collect the other signatures outside this dApp, or attach a threshold policy first.`,
+              message:
+                "This wallet cannot approve this alone: every way it can approve also needs its co-signers' approval, and this app can only collect one. The network will reject this after you sign it. Collect the other approvals outside this app, or change how many approvals are needed first.",
             }
           : {
+              // At least one of its rules defers to an attached policy whose
+              // threshold this dApp cannot read.
               severity: 'warn',
-              message: `No rule this wallet is on is satisfiable by one signature outright. ${many ? 'Rules' : 'Rule'} ${ruleList} ${many ? 'defer to attached policies whose thresholds' : 'defers to an attached policy whose threshold'} this dApp cannot read: if more than one signature is needed, this write will be rejected on-chain after you sign it.`,
+              message:
+                "This app cannot tell whether this wallet's approval is enough on its own: the treasury uses an approval setting this app cannot read. If it needs more than one approval, the network will reject this after you sign it.",
             }
       )
     }

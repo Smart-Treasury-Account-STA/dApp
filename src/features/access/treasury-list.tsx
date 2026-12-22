@@ -437,7 +437,7 @@ function MemberListingNote({
  * Create treasury opens the wizard at `/treasuries/new`.
  */
 export function TreasuryList() {
-  const { wallet } = useWallet()
+  const { wallet, restoring } = useWallet()
   const connectWallet = useConnectWallet()
   const treasuriesQuery = useMyTreasuries(wallet.address)
   const namesQuery = useMyTreasuryNames(wallet.address)
@@ -514,7 +514,9 @@ export function TreasuryList() {
           My treasuries
         </PageHeading>
 
-        {!wallet.address ? (
+        {restoring ? (
+          <p className="text-muted-foreground text-sm">Loading…</p>
+        ) : !wallet.address ? (
           <section className="border-border bg-card flex flex-col items-center gap-5 rounded-[18px] border px-10 py-14 text-center max-sm:px-5">
             <span className="bg-primary-soft flex size-16 items-center justify-center rounded-[18px]">
               <Wallet className="text-info" size={30} strokeWidth={1.6} />

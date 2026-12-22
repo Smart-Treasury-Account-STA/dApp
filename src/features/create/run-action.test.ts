@@ -490,7 +490,7 @@ describe('allow-operation', () => {
     expect(op.id).toBe('set-operation:split')
     expect(op.functionName).toBe('set_operation_allowed')
     expect(op.contractId).toBe('CPOLICY')
-    expect(op.summary).toBe('Enable the split operation.')
+    expect(op.summary).toBe('Turn on payments to several beneficiaries.')
     expect(wallet).toBe(ctx.wallet)
     expect(contracts.policyEngine).toBe('CPOLICY')
   })
@@ -612,9 +612,7 @@ describe('set-limit', () => {
     expect(op.id).toBe(`set-asset-rule:${USDC}`)
     expect(op.functionName).toBe('set_asset_rule')
     expect(op.contractId).toBe('CPOLICY')
-    expect(op.summary).toBe(
-      `Enable ${USDC} with a single-transfer cap of 500 USDC (5000000000 units).`
-    )
+    expect(op.summary).toBe('Set the USDC limit to 500.00 USDC per payment.')
     expect(wallet).toBe(ctx.wallet)
     expect(contracts.policyEngine).toBe('CPOLICY')
   })

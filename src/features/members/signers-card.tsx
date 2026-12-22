@@ -191,6 +191,7 @@ export function SignersCard({
         operation: removeSignerOperation({
           contextRuleId: rule.id,
           signerId,
+          signerAddress: row.address,
           contracts,
         }),
         ownerAddress: authorityQuery.data?.owner ?? null,

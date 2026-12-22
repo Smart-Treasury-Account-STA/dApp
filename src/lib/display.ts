@@ -86,6 +86,24 @@ export function formatTokenAmount(units: bigint, decimals: number): string {
 }
 
 /**
+ * An amount as a confirm step states it: grouped like `formatTokenAmount`,
+ * at least the cents shown, but never cut (`0.005` stays `0.005`), because
+ * what a person confirms must be exactly what is signed. `10,000.00` for a
+ * round cap, `1,234.5678901` for one that is not.
+ */
+export function formatExactTokenAmount(
+  units: bigint,
+  decimals: number
+): string {
+  const plain = formatAmount(units, decimals)
+  const negative = plain.startsWith('-')
+  const [whole, fraction = ''] = (negative ? plain.slice(1) : plain).split('.')
+  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+  const shown = fraction.padEnd(Math.min(2, decimals), '0')
+  return `${negative ? '-' : ''}${grouped}${shown ? `.${shown}` : ''}`
+}
+
+/**
  * How many times the wallet will be asked to sign, as the dialogs state it.
  * Each operation is submitted on its own and asks once: a `source-account`
  * write for the transaction, a `custom-account` write for its single

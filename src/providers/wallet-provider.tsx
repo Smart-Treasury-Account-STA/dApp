@@ -5,6 +5,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useRef,
   useState,
 } from 'react'
 import type { ReactNode } from 'react'
@@ -15,8 +16,15 @@ import {
   disconnectWallet as disconnectWalletImpl,
   getConnectedAddress,
   readWalletNetwork,
+  restoreWallet,
 } from '@/lib/wallet'
 import type { WalletNetworkStatus } from '@/lib/walletNetwork'
+import {
+  browserWalletStorage,
+  forgetConnectedWallet,
+  readRestorableWallet,
+  rememberConnectedWallet,
+} from '@/lib/walletRestore'
 import type { WalletState } from '@/types'
 
 /** Neither Freighter nor the wallets kit emits an event on account switch,
@@ -39,6 +47,11 @@ type WalletContextValue = {
    * Null while disconnected. Signing enforces it on its own
    * (`assertWalletNetwork`); this is only what the operator is shown. */
   network: WalletNetworkStatus | null
+  /** True from the first render until the wallet of the last visit is
+   * reconnected or given up on (`restoreWallet`). A page that would ask to
+   * connect shows its loading state meanwhile, so a reload does not flash
+   * "Connect wallet". Starts true on the server too, for hydration. */
+  restoring: boolean
   connect: () => Promise<{
     wallet: WalletState
     network: WalletNetworkStatus
@@ -68,20 +81,60 @@ const WalletContext = createContext<WalletContextValue | null>(null)
 export function WalletProvider({ children }: { children: ReactNode }) {
   const [wallet, setWallet] = useState<WalletState>(initialWallet)
   const [network, setNetwork] = useState<WalletNetworkStatus | null>(null)
+  const [restoring, setRestoring] = useState(true)
+  /** Set by Connect and Disconnect: a restore that answers after either
+   * leaves the wallet, and the remembered id, as the person set them. */
+  const personActed = useRef(false)
+
+  // Reconnects the wallet of the last visit, silently (see walletRestore.ts:
+  // Freighter only). A failed restore forgets the wallet but does not call
+  // `disconnect`, which would also clear the session cookie: a locked
+  // extension must not cost a new signature once it is unlocked.
+  useEffect(() => {
+    let cancelled = false
+    async function restore() {
+      const storage = browserWalletStorage()
+      const walletId = readRestorableWallet(storage)
+      const restored = walletId ? await restoreWallet(walletId) : null
+      const status = restored ? await readWalletNetwork() : null
+      if (cancelled) return
+      if (!personActed.current) {
+        if (restored && status) {
+          setWallet(restored)
+          setNetwork(status)
+        } else if (walletId) {
+          forgetConnectedWallet(storage)
+        }
+      }
+      setRestoring(false)
+    }
+    void restore()
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   const connect = useCallback(async () => {
+    personActed.current = true
     const connected = await connectWalletImpl()
     const status = await readWalletNetwork()
     setWallet(connected)
     setNetwork(status)
+    if (connected.connected && connected.walletName) {
+      rememberConnectedWallet(browserWalletStorage(), connected.walletName)
+    }
     return { wallet: connected, network: status }
   }, [])
 
-  // Disconnecting also signs out of the relayer: the session cookie would
-  // otherwise outlive the connection by up to eight hours. Not awaited --
+  // Disconnecting also clears this browser's session cookie, which would
+  // otherwise outlive the connection by up to eight hours (a copy of it
+  // stays valid until it expires: sessions are not revocable server-side).
+  // Not awaited --
   // closeRelayerSession never rejects, and the wallet must drop at once
   // whether or not the server answers.
   const disconnect = useCallback(() => {
+    personActed.current = true
+    forgetConnectedWallet(browserWalletStorage())
     disconnectWalletImpl()
     setWallet(initialWallet)
     void closeRelayerSession()
@@ -90,8 +143,8 @@ export function WalletProvider({ children }: { children: ReactNode }) {
 
   // Catches switching accounts in the Freighter extension itself, which
   // otherwise leaves every section reading a stale wallet.address until a
-  // manual disconnect/reconnect (or a full page reload, which drops the
-  // connection entirely rather than picking up the new account).
+  // manual disconnect/reconnect or a reload (which reconnects Freighter with
+  // its current account, and drops the other wallets).
   useEffect(() => {
     if (!wallet.connected) return
 
@@ -112,7 +165,9 @@ export function WalletProvider({ children }: { children: ReactNode }) {
   }, [wallet.connected, wallet.address])
 
   return (
-    <WalletContext.Provider value={{ wallet, network, connect, disconnect }}>
+    <WalletContext.Provider
+      value={{ wallet, network, restoring, connect, disconnect }}
+    >
       {children}
     </WalletContext.Provider>
   )

@@ -1,7 +1,7 @@
 import { findEvent, parseContractEvents } from 'sta-sdk'
 
-import { describeAmount } from '@/lib/amount'
 import type { AssetUnit } from '@/lib/amount'
+import { formatExactTokenAmount } from '@/lib/display'
 import { truncateAddress } from '@/lib/format'
 import type { SimulationResult, TransactionReceipt } from '@/types'
 
@@ -16,16 +16,17 @@ export type ReceiptLabels = {
 }
 
 /** An event's amount as the operator reads it: in the asset's unit when the
- * caller supplied it for this asset, otherwise labelled as base units (the
- * operator typed "0.5", not "5000000"). */
+ * caller supplied it for this asset ("0.50 USDC", never cut). Without that
+ * unit the amount is left out and only the token is named: base units mean
+ * nothing to the operator, who typed "0.5", not "5000000". */
 function statedAmount(
   amount: bigint,
   asset: string,
   amountUnit: ReceiptLabels['amountUnit']
 ) {
   return amountUnit?.assetId === asset
-    ? describeAmount(amount, amountUnit.unit)
-    : `${amount} base units of ${truncateAddress(asset)}`
+    ? `${formatExactTokenAmount(amount, amountUnit.unit.decimals)} ${amountUnit.unit.symbol}`
+    : `token ${truncateAddress(asset)}`
 }
 
 /**

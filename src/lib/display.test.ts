@@ -5,6 +5,7 @@ import { STELLAR_CONFIG } from '@/config'
 
 import {
   explorerUrl,
+  formatExactTokenAmount,
   formatTokenAmount,
   networkLabel,
   shortAddress,
@@ -26,6 +27,26 @@ describe('shortAddress', () => {
     expect(shortAddress('GB2K…EQ4T')).toBe('GB2K…EQ4T')
     expect(shortAddress('ABCDEFGHI')).toBe('ABCDEFGHI')
     expect(shortAddress('')).toBe('')
+  })
+})
+
+describe('formatExactTokenAmount', () => {
+  it('prints an amount at the cent as the new screens do', () => {
+    expect(formatExactTokenAmount(100_000_000_000n, 7)).toBe('10,000.00')
+    expect(formatExactTokenAmount(55_000_000n, 7)).toBe('5.50')
+    expect(formatExactTokenAmount(0n, 7)).toBe('0.00')
+  })
+
+  it('keeps every digit past the cent, never cutting what is signed', () => {
+    // A cap of 0.005 USDC must not be confirmed as 0.00.
+    expect(formatExactTokenAmount(50_000n, 7)).toBe('0.005')
+    expect(formatExactTokenAmount(12_345_678_901n, 7)).toBe('1,234.5678901')
+    expect(formatExactTokenAmount(1n, 7)).toBe('0.0000001')
+  })
+
+  it('follows the asset decimals', () => {
+    expect(formatExactTokenAmount(15n, 1)).toBe('1.5')
+    expect(formatExactTokenAmount(1_234n, 0)).toBe('1,234')
   })
 })
 

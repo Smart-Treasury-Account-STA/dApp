@@ -4,6 +4,7 @@ import { useId, useState } from 'react'
 
 import { ChevronDown } from 'lucide-react'
 
+import { membersAddHref } from '@/features/members/add-request'
 import { beneficiaryLabel } from '@/features/payments/beneficiary-options'
 import type { Beneficiary } from '@/features/payments/beneficiary-options'
 import { SelectBeneficiaryDialog } from '@/features/payments/beneficiary-picker'
@@ -234,7 +235,7 @@ export function SinglePayment() {
 
       <SelectBeneficiaryDialog
         access={picker.access}
-        membersHref={treasuryHref(smartAccountId, 'members')}
+        membersHref={membersAddHref(smartAccountId, 'beneficiary')}
         onOpenChange={setPicking}
         onSelect={setBeneficiary}
         open={picking}

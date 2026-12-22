@@ -4,6 +4,7 @@ import { useId, useState } from 'react'
 
 import { Plus, X } from 'lucide-react'
 
+import { membersAddHref } from '@/features/members/add-request'
 import {
   beneficiaryLabel,
   rowReason,
@@ -339,7 +340,7 @@ export function SeveralPayment({
       <AddBeneficiariesDialog
         access={picker.access}
         exclude={rows.map((row) => row.address)}
-        membersHref={treasuryHref(smartAccountId, 'members')}
+        membersHref={membersAddHref(smartAccountId, 'beneficiary')}
         onAdd={(added) =>
           setRows((current) =>
             [

@@ -1,6 +1,14 @@
 'use client'
 
+import { useCallback } from 'react'
+
+import { usePathname, useRouter, useSearchParams } from 'next/navigation'
+
 import { PageHeading } from '@/components/shell/page-heading'
+import {
+  parseAddRequest,
+  withoutAddRequest,
+} from '@/features/members/add-request'
 import { BeneficiariesCard } from '@/features/members/beneficiaries-card'
 import { GuardiansCard } from '@/features/members/guardians-card'
 import { SignersCard } from '@/features/members/signers-card'
@@ -31,24 +39,35 @@ export function MembersPage() {
   })
   const pending = writes.pending
 
+  // `?add=guardian|beneficiary`: the card it names opens its Add window once
+  // it can, then the parameter leaves the URL, so a refresh or Back does not
+  // open it again.
+  const router = useRouter()
+  const pathname = usePathname()
+  const searchParams = useSearchParams()
+  const addRequest = parseAddRequest(searchParams.get('add'))
+  const clearAddRequest = useCallback(() => {
+    router.replace(withoutAddRequest(pathname, searchParams), { scroll: false })
+  }, [router, pathname, searchParams])
+
   return (
     <>
       <PageHeading subtitle="Signers, guardians and beneficiaries of this treasury.">
         Members
       </PageHeading>
       <SignersCard writes={writes} />
-      <GuardiansCard writes={writes} />
-      <BeneficiariesCard writes={writes} />
+      <GuardiansCard
+        addRequested={addRequest === 'guardian'}
+        onAddRequestHandled={clearAddRequest}
+        writes={writes}
+      />
+      <BeneficiariesCard
+        addRequested={addRequest === 'beneficiary'}
+        onAddRequestHandled={clearAddRequest}
+        writes={writes}
+      />
       <WriteConfirmDialog
-        description={
-          pending
-            ? `${walletApprovalsLabel([pending.operation])}. ${
-                pending.operation.strategy === 'custom-account'
-                  ? 'Signed with this wallet as a SmartAccount authorization entry.'
-                  : 'Signed as the transaction source with this wallet, not as a SmartAccount authorization entry.'
-              }`
-            : null
-        }
+        description={pending ? walletApprovalsLabel([pending.operation]) : null}
         onCancel={writes.cancel}
         onSubmit={writes.submit}
         pending={pending}

@@ -9,6 +9,7 @@ import { toast } from 'sonner'
 import { useConnectWallet } from '@/components/shell/wallet-menu'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { creatorAddGate } from '@/features/members/add-request'
 import {
   AddMemberDialog,
   InfoNote,
@@ -52,6 +53,7 @@ import {
   useGuardianEntries,
   useGuardianEventAddresses,
 } from '@/features/members/queries'
+import { useAddRequest } from '@/features/members/use-add-request'
 import { limitAccess } from '@/features/security/security-state'
 import type { StageRequest } from '@/features/security/use-staged-write'
 import type { useStagedWrite } from '@/features/security/use-staged-write'
@@ -110,8 +112,13 @@ const STATUS_TONE: Record<
  * the events no longer hold is named by typing its address.
  */
 export function GuardiansCard({
+  addRequested,
+  onAddRequestHandled,
   writes,
 }: {
+  /** `?add=guardian`: open the Add window as soon as it can be used. */
+  addRequested: boolean
+  onAddRequestHandled: () => void
   writes: ReturnType<typeof useStagedWrite>
 }) {
   const { contacts, contracts, record, smartAccountId } = useTreasuryContext()
@@ -134,7 +141,6 @@ export function GuardiansCard({
     namedAddresses
   )
 
-  const [adding, setAdding] = useState(false)
   /** The guardian being named: a row's address, or null for one to type. */
   const [naming, setNaming] = useState<{ address: string | null } | null>(null)
   const [removing, setRemoving] = useState<GuardianRow | null>(null)
@@ -205,6 +211,16 @@ export function GuardiansCard({
         listed: rows.filter((row) => row.name !== null).length,
       })
     : null
+  const [adding, setAdding] = useAddRequest(
+    addRequested,
+    creatorAddGate({
+      access,
+      sessionActive: session.active,
+      ready:
+        !addPlan || busy ? 'loading' : addPlan.blocked === null ? 'yes' : 'no',
+    }),
+    onAddRequestHandled
+  )
   // A planned guardian already has its name: the limit was checked then.
   const finishPlan = counts ? addGuardianPlan({ ...counts, listed: 0 }) : null
   const removePlan = counts ? removeGuardianPlan(counts) : null

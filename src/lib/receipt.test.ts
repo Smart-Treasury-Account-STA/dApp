@@ -113,7 +113,8 @@ describe('describeReceipt', () => {
       }
     )
 
-    expect(result.detail).toContain('Paid 0.5 STA (5000000 units) to')
+    expect(result.detail).toContain('Paid 0.50 STA to')
+    expect(result.detail).not.toMatch(/units/)
   })
 
   it('ignores a unit given for a different asset than the one paid', () => {
@@ -128,7 +129,8 @@ describe('describeReceipt', () => {
       }
     )
 
-    expect(result.detail).toContain('Paid 5000000 base units of')
+    expect(result.detail).toContain(`Paid token ${truncateAddress(ASSET)} to`)
+    expect(result.detail).not.toContain('5000000')
   })
 
   it('summarizes a decoded TransferPaid event into the SUCCESS detail line', () => {
@@ -137,9 +139,11 @@ describe('describeReceipt', () => {
       LABELS
     )
 
-    // Without the asset's unit the number is labelled as what it is: base
-    // units. Since F7 the operator typed "0.5", not "5000000".
-    expect(result.detail).toContain('Paid 5000000 base units of')
+    // Without the asset's unit the amount cannot be stated in it, and base
+    // units mean nothing to the operator (who typed "0.5", not "5000000"):
+    // the line names the token and leaves the amount out.
+    expect(result.detail).toContain(`Paid token ${truncateAddress(ASSET)} to`)
+    expect(result.detail).not.toContain('5000000')
     // Truncated, not full: a 56-character strkey is unbreakable text, and two
     // of them in one sentence overflowed every surface that shows this line
     // -- the relayer job card and the toast. The explorer link carries the

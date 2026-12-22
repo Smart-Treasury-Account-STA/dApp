@@ -218,15 +218,11 @@ type Freezing =
 
 type Step = { index: number; total: number }
 
+/** The confirm step's footer line: the approvals the write asks for, as
+ * the mockups' "Owner approval", only counted. */
 function confirmDescription(operation: WriteOperation, step: Step | null) {
   const approvals = walletApprovalsLabel([operation])
-  const how =
-    operation.strategy === 'custom-account'
-      ? 'Signed with this wallet as a SmartAccount authorization entry.'
-      : 'Signed as the transaction source with this wallet, not as a SmartAccount authorization entry.'
-  return step
-    ? `Step ${step.index} of ${step.total} · ${approvals}. ${how}`
-    : `${approvals}. ${how}`
+  return step ? `Step ${step.index} of ${step.total} · ${approvals}` : approvals
 }
 
 /**

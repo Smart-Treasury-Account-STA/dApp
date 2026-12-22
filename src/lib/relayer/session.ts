@@ -1,6 +1,10 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
 
 export const RELAYER_SESSION_COOKIE = 'sta_relayer_session'
+/** Eight hours. Disconnect clears this browser's cookie; a copied cookie
+ * stays valid until it expires, since sessions are not revocable server-side
+ * (see `DELETE /api/relayer/session`). Seven days (user decision, 2026-12-22)
+ * waits for server-side revocation, which ships with it. */
 export const RELAYER_SESSION_TTL_SECONDS = 60 * 60 * 8
 
 /**

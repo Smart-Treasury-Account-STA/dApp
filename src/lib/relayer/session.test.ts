@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
 
-import { createSessionValue, readSessionSubject } from '@/lib/relayer/session'
+import {
+  RELAYER_SESSION_TTL_SECONDS,
+  createSessionValue,
+  readSessionSubject,
+} from '@/lib/relayer/session'
 
 const token = 'correct-horse-battery-staple'
 const now = 1_800_000_000
@@ -13,9 +17,22 @@ describe('relayer session value', () => {
     expect(readSessionSubject(token, value, now + 60)).toBe(ADDRESS)
   })
 
-  it('rejects an expired value', () => {
+  it('keeps a session for eight hours', () => {
+    expect(RELAYER_SESSION_TTL_SECONDS).toBe(8 * 60 * 60)
+  })
+
+  it('accepts a value one second before it expires', () => {
     const value = createSessionValue(token, ADDRESS, now)
-    expect(readSessionSubject(token, value, now + 60 * 60 * 24)).toBeNull()
+    expect(
+      readSessionSubject(token, value, now + RELAYER_SESSION_TTL_SECONDS - 1)
+    ).toBe(ADDRESS)
+  })
+
+  it('rejects a value at the very second it expires', () => {
+    const value = createSessionValue(token, ADDRESS, now)
+    expect(
+      readSessionSubject(token, value, now + RELAYER_SESSION_TTL_SECONDS)
+    ).toBeNull()
   })
 
   it('rejects a value signed with a different admin token', () => {

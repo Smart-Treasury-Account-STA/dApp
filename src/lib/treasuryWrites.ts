@@ -13,9 +13,10 @@ import {
 } from 'sta-sdk'
 
 import { STELLAR_CONFIG } from '@/config'
-import { describeAmount } from '@/lib/amount'
 import type { AssetUnit } from '@/lib/amount'
+import { formatExactTokenAmount } from '@/lib/display'
 import type { ContractSet } from '@/lib/env'
+import { supportedTokens } from '@/lib/tokens'
 
 export type WriteStrategy = 'custom-account' | 'source-account'
 
@@ -25,7 +26,27 @@ export type WriteOperation = {
   functionName: string
   args: xdr.ScVal[]
   strategy: WriteStrategy
+  /** What the confirm step says the write does, in the mockups' plain
+   * words: token symbols and amounts, never base units, context rule ids or
+   * policy versions. */
   summary: string
+}
+
+const STRKEY = /^[GC][A-Z2-7]{55}$/
+
+/**
+ * A token as a summary names it: the symbol of a supported token, matched
+ * by contract id first; otherwise the symbol its unit carries, unless that
+ * is itself an address (the create runner falls back to the contract id);
+ * otherwise null.
+ */
+function tokenSymbol(asset: string, unit?: AssetUnit): string | null {
+  const supported = supportedTokens().find(
+    (token) => token.contractId === asset
+  )
+  if (supported) return supported.symbol
+  const symbol = unit?.symbol.trim()
+  return symbol && !STRKEY.test(symbol) ? symbol : null
 }
 
 export function addSignerOperation({
@@ -43,17 +64,20 @@ export function addSignerOperation({
     functionName: 'add_signer',
     args: [u32ScVal(contextRuleId), signerDelegatedScVal(signerAddress)],
     strategy: 'custom-account',
-    summary: `Register ${signerAddress} as a delegated signer on context rule ${contextRuleId}.`,
+    summary: `Add ${signerAddress} as a signer.`,
   }
 }
 
 export function removeSignerOperation({
   contextRuleId,
   signerId,
+  signerAddress,
   contracts = STELLAR_CONFIG.contracts,
 }: {
   contextRuleId: number
   signerId: number
+  /** Named in the summary; the call itself takes only the id. */
+  signerAddress?: string
   contracts?: ContractSet
 }): WriteOperation {
   return {
@@ -62,7 +86,9 @@ export function removeSignerOperation({
     functionName: 'remove_signer',
     args: [u32ScVal(contextRuleId), u32ScVal(signerId)],
     strategy: 'custom-account',
-    summary: `Revoke signer #${signerId} from context rule ${contextRuleId}.`,
+    summary: signerAddress
+      ? `Remove ${signerAddress} as a signer.`
+      : 'Remove this signer.',
   }
 }
 
@@ -184,11 +210,13 @@ export function freezeOperation({
  * `policy_engine.set_asset_rule`.
  *
  * Enabling takes the cap in base units, as the contract does, and requires
- * the asset's `unit` so the confirmation states the cap in that unit next to
- * the exact base units: a cap is never confirmed on an unknown scale.
+ * the asset's `unit` so the confirmation states the cap in that unit: a cap
+ * is never confirmed on an unknown scale. The amount is grouped but never
+ * cut (`formatExactTokenAmount`), so what is confirmed is what is signed.
  * Disabling writes a zero cap (the contract accepts any cap on a disabled
  * rule) and needs no unit, so an asset whose `decimals()` cannot be read can
- * still be switched off.
+ * still be switched off. A token without a known symbol is named by its
+ * short address.
  */
 export function setAssetRuleOperation(
   input: (
@@ -210,10 +238,28 @@ export function setAssetRuleOperation(
       }),
     ],
     strategy: 'source-account',
-    summary: input.enabled
-      ? `Enable ${asset} with a single-transfer cap of ${describeAmount(cap, input.unit)}.`
-      : `Disable ${asset} for all transfers.`,
+    summary: assetRuleSummary(input, cap),
   }
+}
+
+function assetRuleSummary(
+  input: { asset: string } & (
+    { enabled: true; unit: AssetUnit } | { enabled: false }
+  ),
+  cap: bigint
+): string {
+  const symbol = tokenSymbol(
+    input.asset,
+    input.enabled ? input.unit : undefined
+  )
+  // The full contract id, never a short form: which token's limit changes
+  // is what this confirmation lets the operator check.
+  const token = symbol ?? `token ${input.asset}`
+  if (!input.enabled) return `Turn off payments in ${token}.`
+  const amount = formatExactTokenAmount(cap, input.unit.decimals)
+  return symbol
+    ? `Set the ${symbol} limit to ${amount} ${symbol} per payment.`
+    : `Set the limit of ${token} to ${amount} per payment.`
 }
 
 /**
@@ -227,22 +273,39 @@ export function setAssetRuleOperation(
 export function setRecipientAllowedOperation({
   allowed,
   recipient,
+  label,
   contracts = STELLAR_CONFIG.contracts,
 }: {
   allowed: boolean
   recipient: string
+  /** The recipient's contact name, shown before its full address. */
+  label?: string
   contracts?: ContractSet
 }): WriteOperation {
+  // The full address, never a short form: a look-alike address sharing the
+  // first and last characters is what this confirmation must let the
+  // operator catch.
+  const who = label ? `${label} (${recipient})` : recipient
   return {
     id: `set-recipient:${recipient}`,
     contractId: contracts.policyEngine,
     functionName: 'set_recipient_allowed',
     args: [addressScVal(recipient), boolScVal(allowed)],
     strategy: 'source-account',
-    summary: allowed
-      ? `Allow payments to ${recipient}.`
-      : `Remove ${recipient} from the destination allowlist.`,
+    summary: allowed ? `Allow payments to ${who}.` : `Stop payments to ${who}.`,
   }
+}
+
+/**
+ * The payments each policy operation covers, as the Payments page names
+ * them. The smart account checks `transfer` for a payment to one
+ * beneficiary and for every scheduled or recurring payment it runs, and
+ * `split` for a payment shared between several (smart-contracts
+ * `contracts/smart_account/src/lib.rs`, `OP_TRANSFER` and `OP_SPLIT`).
+ */
+const OPERATION_PAYMENTS: Readonly<Record<string, string>> = {
+  transfer: 'single, scheduled and recurring payments',
+  split: 'payments to several beneficiaries',
 }
 
 export function setOperationAllowedOperation({
@@ -260,9 +323,9 @@ export function setOperationAllowedOperation({
     functionName: 'set_operation_allowed',
     args: [symbolScVal(operation), boolScVal(allowed)],
     strategy: 'source-account',
-    summary: allowed
-      ? `Enable the ${operation} operation.`
-      : `Disable the ${operation} operation, stopping every payment that uses it.`,
+    summary: `Turn ${allowed ? 'on' : 'off'} ${
+      OPERATION_PAYMENTS[operation] ?? `the ${operation} operation`
+    }.`,
   }
 }
 

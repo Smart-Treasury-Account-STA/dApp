@@ -25,13 +25,15 @@ export type StagedWrite = {
 const STRKEY_PATTERN = /\b[GC][A-Z2-7]{55}\b/g
 
 /**
- * Renders an operation summary with any address in it set as code.
+ * Renders an operation summary with any full address in it set as code.
  *
- * The address is never truncated here: substituting the address is the exact
- * thing this confirmation exists to let an operator catch, so the full string
- * has to be readable. `<code>` gets `overflow-wrap: anywhere` from globals.css,
- * which keeps a 56-character strkey from breaking the dialog's layout without
- * hiding any of it.
+ * Nothing is truncated here. A summary that names an address in full (a
+ * guardian, a signer, a recovery's new owner) stays readable in full,
+ * because substituting the address is what this confirmation lets an
+ * operator catch: guardians, signers, beneficiaries and tokens without a
+ * known symbol are all named by their full address. `<code>` gets
+ * `overflow-wrap: anywhere` from globals.css, which keeps a 56-character
+ * strkey from breaking the dialog's layout without hiding any of it.
  */
 function summaryWithAddresses(summary: string): ReactNode[] {
   const parts: ReactNode[] = []
@@ -89,8 +91,9 @@ export function WriteConfirmDialog({
   pending,
   submitting,
 }: {
-  /** How this write is authorized -- differs per section (SmartAccount
-   * authorization entry vs. plain transaction source). */
+  /** The approvals the write asks for ("1 wallet approval"), with a step
+   * prefix where it is one of several. Plain words only, as the mockups'
+   * "Owner approval": how the wallet signs is not the person's concern. */
   description: ReactNode
   /** Keep the dialog open, Cancel disabled, while the wallet signs: for a
    * write that is sent once signed whatever the page shows (a payment). */

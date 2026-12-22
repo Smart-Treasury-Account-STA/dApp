@@ -33,7 +33,7 @@ export default function TreasuryLayout({ children }: { children: ReactNode }) {
   const page = treasuryPageFromPath(usePathname())
   const treasuryQuery = useTreasury(smartAccountId)
   const record = treasuryQuery.data
-  const { wallet } = useWallet()
+  const { restoring, wallet } = useWallet()
   // Names need a live session; a failed read leaves them null/empty and the
   // shell shows short addresses.
   const detailsQuery = useTreasuryDetails(smartAccountId, wallet.address)
@@ -46,7 +46,9 @@ export default function TreasuryLayout({ children }: { children: ReactNode }) {
     [record]
   )
 
-  if (treasuryQuery.isPending) {
+  // Also while the wallet of the last visit is reconnected: every page under
+  // here offers "Connect wallet" until it is.
+  if (treasuryQuery.isPending || restoring) {
     return (
       <main className="bg-background text-foreground grid min-h-screen place-items-center">
         <p className="text-muted-foreground text-sm">Loading treasury…</p>

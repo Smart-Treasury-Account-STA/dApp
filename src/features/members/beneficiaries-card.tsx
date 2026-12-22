@@ -7,6 +7,7 @@ import { toast } from 'sonner'
 
 import { useConnectWallet } from '@/components/shell/wallet-menu'
 import { Button } from '@/components/ui/button'
+import { creatorAddGate } from '@/features/members/add-request'
 import {
   AddMemberDialog,
   InfoNote,
@@ -28,6 +29,7 @@ import {
 } from '@/features/members/members-state'
 import type { BeneficiaryRow } from '@/features/members/members-state'
 import { memberKeys, useRecipientsAllowed } from '@/features/members/queries'
+import { useAddRequest } from '@/features/members/use-add-request'
 import { limitAccess } from '@/features/security/security-state'
 import type { useStagedWrite } from '@/features/security/use-staged-write'
 import { useScheduledIntents } from '@/features/treasury/queries'
@@ -53,8 +55,13 @@ import { useWallet } from '@/providers/wallet-provider'
  * only the creator, signed in, sees the list.
  */
 export function BeneficiariesCard({
+  addRequested,
+  onAddRequestHandled,
   writes,
 }: {
+  /** `?add=beneficiary`: open the Add window as soon as it can be used. */
+  addRequested: boolean
+  onAddRequestHandled: () => void
   writes: ReturnType<typeof useStagedWrite>
 }) {
   const { contacts, contracts, record, smartAccountId } = useTreasuryContext()
@@ -76,21 +83,33 @@ export function BeneficiariesCard({
     contracts
   )
 
-  const [adding, setAdding] = useState(false)
   const [removing, setRemoving] = useState<BeneficiaryRow | null>(null)
   const [working, setWorking] = useState(false)
   const busy = working || writes.staging || writes.submitting
+  const [adding, setAdding] = useAddRequest(
+    addRequested,
+    creatorAddGate({
+      access,
+      sessionActive: session.active,
+      ready: busy ? 'loading' : 'yes',
+    }),
+    onAddRequestHandled
+  )
 
   function refreshNames() {
     return queryClient.invalidateQueries({ queryKey: ['names'] })
   }
 
-  function stageAllow(address: string, onStaged?: () => void) {
+  function stageAllow(
+    value: { name: string; address: string },
+    onStaged?: () => void
+  ) {
     writes.stage(
       {
         operation: setRecipientAllowedOperation({
-          recipient: address,
+          recipient: value.address,
           allowed: true,
+          label: value.name,
           contracts,
         }),
         // The policy engine's admin, fixed at deployment to the creator.
@@ -116,7 +135,7 @@ export function BeneficiariesCard({
       return
     }
     setWorking(false)
-    stageAllow(value.address, () => setAdding(false))
+    stageAllow(value, () => setAdding(false))
   }
 
   /** Deletes the name of an address the treasury cannot pay, after a fresh
@@ -151,6 +170,7 @@ export function BeneficiariesCard({
         operation: setRecipientAllowedOperation({
           recipient: row.address,
           allowed: false,
+          label: row.name,
           contracts,
         }),
         ownerAddress: record.ownerAddress,
@@ -235,7 +255,7 @@ export function BeneficiariesCard({
                   row.status === 'not-allowed' ? (
                     <Button
                       disabled={busy}
-                      onClick={() => stageAllow(row.address)}
+                      onClick={() => stageAllow(row)}
                       size="sm"
                       variant="outline"
                     >

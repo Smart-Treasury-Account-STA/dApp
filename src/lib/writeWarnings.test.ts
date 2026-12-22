@@ -89,6 +89,19 @@ describe('collectWriteWarnings — destructive policy changes', () => {
       true
     )
   })
+  it('does not warn when an asset limit is set', () => {
+    const warnings = collectWriteWarnings(
+      setAssetRuleOperation({
+        asset: ASSET,
+        enabled: true,
+        maxSingleTransfer: '10000000',
+        unit: { decimals: 7, symbol: 'XLM' },
+      }),
+      context
+    )
+
+    expect(warnings).toEqual([])
+  })
 })
 
 describe('collectWriteWarnings — authority mismatch', () => {
@@ -100,11 +113,10 @@ describe('collectWriteWarnings — authority mismatch', () => {
       { ...context, connectedAddress: OTHER }
     )
 
-    expect(
-      warnings.some((w: WriteWarning) =>
-        /not the treasury owner/i.test(w.message)
-      )
-    ).toBe(true)
+    expect(warnings).toContainEqual({
+      severity: 'warn',
+      message: `The connected wallet is not the treasury owner (${OWNER}). On a treasury set up this way, only the owner's wallet can approve this change: being a signer does not count. This cannot be checked before you sign, so the network will reject it afterwards and the fee is still charged.`,
+    })
   })
 
   it('says nothing about authority when the owner is connected', () => {
@@ -153,6 +165,8 @@ function rule(overrides: Partial<ContextRule> & { id: number }): ContextRule {
   }
 }
 
+const UNANIMOUS = /^Adding this signer means/
+
 describe('collectWriteWarnings — unanimous-signer trap', () => {
   it('warns adding a signer to a no-policy rule that already has one', () => {
     const targetRule = rule({
@@ -175,12 +189,45 @@ describe('collectWriteWarnings — unanimous-signer trap', () => {
     // block is liftable in the confirm dialog by acknowledging it, which is
     // what keeps it from being permanent while no threshold-policy contract
     // is deployed.
-    expect(warnings).toContainEqual(
-      expect.objectContaining({
-        severity: 'block',
-        message: expect.stringMatching(/every signer.*co-sign/i),
-      })
+    expect(warnings).toContainEqual({
+      severity: 'block',
+      message:
+        "Adding this signer means every payment and every other action, even removing a signer, will need both wallets' approval, and this app can only collect one. If fewer approvals should be enough, set that up before adding the signer.",
+    })
+  })
+
+  it('counts every wallet that will have to approve', () => {
+    const targetRule = rule({
+      id: 0,
+      signerCount: 2,
+      signerAddresses: ['GEXISTING', 'GSECOND'],
+    })
+    const warnings = collectWriteWarnings(
+      addSignerOperation({ contextRuleId: 0, signerAddress: OTHER }),
+      { ...context, targetRule }
     )
+
+    expect(
+      warnings.some((w) => w.message.includes("all 3 wallets' approval"))
+    ).toBe(true)
+  })
+
+  it('does not speak of every payment for a rule limited to some calls', () => {
+    const targetRule = rule({
+      id: 0,
+      signerCount: 1,
+      contextType: `CallContract(${ASSET})`,
+    })
+    const warnings = collectWriteWarnings(
+      addSignerOperation({ contextRuleId: 0, signerAddress: OTHER }),
+      { ...context, targetRule }
+    )
+
+    expect(warnings).toContainEqual({
+      severity: 'block',
+      message:
+        "Adding this signer means every action this rule allows will need both wallets' approval, and this app can only collect one. If fewer approvals should be enough, set that up before adding the signer.",
+    })
   })
 
   it('stays quiet adding the first signer to a genuinely empty rule', () => {
@@ -193,7 +240,7 @@ describe('collectWriteWarnings — unanimous-signer trap', () => {
       }
     )
 
-    expect(warnings.some((w) => /co-sign/i.test(w.message))).toBe(false)
+    expect(warnings.some((w) => UNANIMOUS.test(w.message))).toBe(false)
   })
 
   it('stays quiet adding a signer to a policy-gated rule -- the policy decides the real threshold', () => {
@@ -211,7 +258,7 @@ describe('collectWriteWarnings — unanimous-signer trap', () => {
       }
     )
 
-    expect(warnings.some((w) => /co-sign/i.test(w.message))).toBe(false)
+    expect(warnings.some((w) => UNANIMOUS.test(w.message))).toBe(false)
   })
 
   it('does not fail open when signerAddresses is empty but signerCount says the rule already has a signer', () => {
@@ -231,11 +278,17 @@ describe('collectWriteWarnings — unanimous-signer trap', () => {
     expect(warnings).toContainEqual(
       expect.objectContaining({
         severity: 'block',
-        message: expect.stringMatching(/every signer.*co-sign/i),
+        message: expect.stringMatching(UNANIMOUS),
       })
     )
   })
 })
+
+const CANNOT_ALONE =
+  "This wallet cannot approve this alone: every way it can approve also needs its co-signers' approval, and this app can only collect one. The network will reject this after you sign it. Collect the other approvals outside this app, or change how many approvals are needed first."
+const MAYBE_NOT_ALONE =
+  "This app cannot tell whether this wallet's approval is enough on its own: the treasury uses an approval setting this app cannot read. If it needs more than one approval, the network will reject this after you sign it."
+const ALONE_WARNINGS = [CANNOT_ALONE, MAYBE_NOT_ALONE]
 
 describe('collectWriteWarnings — the rule this wallet will authorize through', () => {
   it('blocks when every rule this wallet is on needs co-signatures this dApp cannot collect', () => {
@@ -252,12 +305,10 @@ describe('collectWriteWarnings — the rule this wallet will authorize through',
       { ...context, allRules }
     )
 
-    expect(warnings).toContainEqual(
-      expect.objectContaining({
-        severity: 'block',
-        message: expect.stringMatching(/one signature/i),
-      })
-    )
+    expect(warnings).toContainEqual({
+      severity: 'block',
+      message: CANNOT_ALONE,
+    })
   })
 
   it('does not count an expired rule as a way this wallet can sign alone', () => {
@@ -278,12 +329,10 @@ describe('collectWriteWarnings — the rule this wallet will authorize through',
       { ...context, allRules, currentLedger: 500 }
     )
 
-    expect(warnings).toContainEqual(
-      expect.objectContaining({
-        severity: 'block',
-        message: expect.stringMatching(/one signature/i),
-      })
-    )
+    expect(warnings).toContainEqual({
+      severity: 'block',
+      message: CANNOT_ALONE,
+    })
   })
 
   it('stays quiet when this wallet has a rule it can satisfy alone', () => {
@@ -298,7 +347,7 @@ describe('collectWriteWarnings — the rule this wallet will authorize through',
     )
 
     expect(
-      warnings.some((w: WriteWarning) => /one signature/i.test(w.message))
+      warnings.some((w: WriteWarning) => ALONE_WARNINGS.includes(w.message))
     ).toBe(false)
   })
 
@@ -312,12 +361,10 @@ describe('collectWriteWarnings — the rule this wallet will authorize through',
       { ...context, allRules }
     )
 
-    expect(warnings).toContainEqual(
-      expect.objectContaining({
-        severity: 'warn',
-        message: expect.stringMatching(/threshold/i),
-      })
-    )
+    expect(warnings).toContainEqual({
+      severity: 'warn',
+      message: MAYBE_NOT_ALONE,
+    })
   })
 
   it('leaves source-account writes alone -- they are not authorized through a context rule', () => {
@@ -331,7 +378,7 @@ describe('collectWriteWarnings — the rule this wallet will authorize through',
     )
 
     expect(
-      warnings.some((w: WriteWarning) => /one signature/i.test(w.message))
+      warnings.some((w: WriteWarning) => ALONE_WARNINGS.includes(w.message))
     ).toBe(false)
   })
 })

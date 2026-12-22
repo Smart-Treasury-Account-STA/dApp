@@ -8,6 +8,7 @@ import {
 } from '@/lib/relayer/auth'
 import {
   RELAYER_SESSION_COOKIE,
+  RELAYER_SESSION_TTL_SECONDS,
   createSessionValue,
 } from '@/lib/relayer/session'
 
@@ -97,7 +98,9 @@ describe('readRelayerSessionSubject', () => {
     const now = Math.floor(Date.now() / 1000)
     expect(
       readRelayerSessionSubject(
-        request({ cookie: sessionCookie(SIGNER, now - 60 * 60 * 24) })
+        request({
+          cookie: sessionCookie(SIGNER, now - RELAYER_SESSION_TTL_SECONDS - 1),
+        })
       )
     ).toBeNull()
   })

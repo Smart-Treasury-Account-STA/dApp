@@ -43,8 +43,19 @@ export function useConnectWallet() {
  * the connected address with its menu. */
 export function WalletMenu() {
   const router = useRouter()
-  const { wallet, disconnect } = useWallet()
+  const { wallet, disconnect, restoring } = useWallet()
   const connectWallet = useConnectWallet()
+
+  // Holds the button's place, inert, while the wallet of the last visit is
+  // reconnected, rather than offering Connect for a moment.
+  if (restoring) {
+    return (
+      <Button aria-busy disabled variant="outline">
+        <Wallet size={16} />
+        Connecting…
+      </Button>
+    )
+  }
 
   if (!wallet.connected || !wallet.address) {
     return (
