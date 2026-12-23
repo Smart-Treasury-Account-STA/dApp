@@ -159,22 +159,41 @@ export async function openWalletRelayerSession(
   }
 }
 
+const SIGN_OUT_UNREACHED =
+  'Could not reach the server: this session may still be active. Disconnect again to end it.'
+
 /**
- * Signs out: asks the server to clear the httpOnly session cookie, which the
- * console cannot touch itself.
+ * Signs out: asks the server to revoke the session (every copy of the
+ * cookie) and clear the httpOnly cookie, which the console cannot touch
+ * itself.
+ *
+ * Resolves with what to tell the person when the sign-out is not known to
+ * be complete, or null once it is:
+ * - the server's own words when it says so (cookie cleared here, but
+ *   copies stay valid until they expire);
+ * - a warning when the request never reached it, or came back with no
+ *   words: the cookie and the session may then be untouched, valid for up
+ *   to seven days, and only another sign-out ends them.
  *
  * Never rejects. It runs as the wallet disconnects, and a failure here must
- * not hold that up; the cookie then simply lives out its eight hours, and
- * `ensureRelayerSession` still refuses to reuse it for any other address.
+ * not hold that up. `ensureRelayerSession` still refuses to reuse a
+ * leftover cookie for any other address.
  */
-export async function closeRelayerSession(): Promise<void> {
+export async function closeRelayerSession(): Promise<string | null> {
   try {
-    await fetch(apiUrl('/api/relayer/session'), {
+    const response = await fetch(apiUrl('/api/relayer/session'), {
       method: 'DELETE',
       credentials: 'same-origin',
     })
+    if (response.ok) return null
+    const payload = (await response.json().catch(() => null)) as {
+      error?: unknown
+    } | null
+    return typeof payload?.error === 'string'
+      ? payload.error
+      : SIGN_OUT_UNREACHED
   } catch {
-    // See above: best effort.
+    return SIGN_OUT_UNREACHED
   }
 }
 
@@ -184,7 +203,8 @@ export async function closeRelayerSession(): Promise<void> {
  * belongs to someone else.
  *
  * The second case is the one that bit on mainnet (2026-09-10): the cookie
- * outlives the wallet connection by up to eight hours, so switching the
+ * outlives the wallet connection (by up to eight hours then, seven days
+ * now), so switching the
  * connected wallet left the previous address's session in place and the
  * next queue went through under it, with no signature asked of the wallet
  * actually connected. The server had scoped it correctly to the *cookie's*

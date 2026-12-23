@@ -711,3 +711,38 @@ export function cancelScheduledPaymentOperation({
     summary: `Cancel scheduled payment ${hex.slice(0, 8)}… permanently. It never runs again; payments made now keep working.`,
   }
 }
+
+/**
+ * A deposit from the connected wallet: the token's own SAC
+ * `transfer(from, to, amount)`, which the wallet authorizes as the
+ * transaction source. The smart account plays no part. `to` must be the
+ * treasury the page shows, whose code the registry verified, never typed.
+ */
+export function depositOperation({
+  token,
+  from,
+  to,
+  amount,
+}: {
+  token: AssetUnit & { contractId: string }
+  from: string
+  to: string
+  amount: bigint
+}): WriteOperation {
+  if (amount <= 0n) throw new Error('A deposit must be more than zero.')
+  // Full addresses, never a short form: the confirm step is where a swapped
+  // treasury or token is caught.
+  const exact = formatExactTokenAmount(amount, token.decimals)
+  const symbol = tokenSymbol(token.contractId, token)
+  const sent = symbol
+    ? `${exact} ${symbol}`
+    : `${exact} of token ${token.contractId}`
+  return {
+    id: `deposit:${token.contractId}:${from}:${to}:${amount}`,
+    contractId: token.contractId,
+    functionName: 'transfer',
+    args: [addressScVal(from), addressScVal(to), i128ScVal(amount)],
+    strategy: 'source-account',
+    summary: `Send ${sent} from your wallet to treasury ${to}.`,
+  }
+}

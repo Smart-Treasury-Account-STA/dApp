@@ -1,4 +1,4 @@
-import { readAmountField } from '@/lib/amount'
+import { readPaymentAmount } from '@/features/payments/amount-input'
 import type { AssetHolding } from '@/lib/assetHolding'
 import { describeAssetReadiness } from '@/lib/assetHolding'
 import type { AssetRule } from '@/lib/assetRule'
@@ -151,17 +151,15 @@ export function tokenFacts({
 }
 
 /** Summary "To" for several beneficiaries: "3 beneficiaries", plus "· 2.00
- * USDC each" when every row is the same amount. */
+ * each" when every row is the same amount (no symbol, as the mockup). */
 export function summaryRecipients({
   amounts,
   count,
   decimals,
-  symbol,
 }: {
   amounts: readonly bigint[] | null
   count: number
   decimals: number | null
-  symbol: string
 }): string {
   const people = `${count} beneficiar${count === 1 ? 'y' : 'ies'}`
   const [first] = amounts ?? []
@@ -173,7 +171,7 @@ export function summaryRecipients({
   ) {
     return people
   }
-  return `${people} · ${formatTokenAmount(first, decimals)} ${symbol} each`
+  return `${people} · ${formatTokenAmount(first, decimals)} each`
 }
 
 /** A chosen beneficiary as the gate sees it: how to name it, and whether
@@ -201,6 +199,9 @@ export type PayGateInput = {
   /** The amount as typed: the amount itself, or the total to split. */
   amountText: string
   holding: Read<AssetHolding>
+  /** False for a payment made later (scheduled, recurring): nothing is
+   * reserved, and the balance is checked when it is paid. Default true. */
+  checkBalance?: boolean
 }
 
 /** Where a refusal belongs on the page, so it can be shown by its field. */
@@ -212,9 +213,22 @@ export type PayGateField =
   | 'beneficiaries'
   | 'amount'
   | 'balance'
+  | 'reference'
+  | 'firstDate'
+  | 'endDate'
 
 export type PayGate =
   { ok: true } | { ok: false; field: PayGateField; reason: string }
+
+/** A gate with one more problem of the form (a reference, a date) that the
+ * payment's own reasons come before. */
+export function withFieldProblem(
+  gate: PayGate,
+  problem: { field: PayGateField; reason: string } | null
+): PayGate {
+  if (!gate.ok || problem === null) return gate
+  return { ok: false, ...problem }
+}
 
 function refuse(field: PayGateField, reason: string): PayGate {
   return { ok: false, field, reason }
@@ -314,7 +328,7 @@ export function payGate(input: PayGateInput): PayGate {
   if (input.amountText.trim() === '') {
     return refuse('amount', 'Enter an amount.')
   }
-  const field = readAmountField(input.amountText, decimals)
+  const field = readPaymentAmount(input.amountText, decimals)
   if (field.error !== null) return refuse('amount', field.error)
   const amount = BigInt(field.units)
   if (amount <= 0n) return refuse('amount', 'Enter an amount above zero.')
@@ -346,6 +360,7 @@ export function payGate(input: PayGateInput): PayGate {
     )
   }
 
+  if (input.checkBalance === false) return { ok: true }
   const problem = balanceProblem({
     holding: input.holding,
     total: sumAmounts(amounts),

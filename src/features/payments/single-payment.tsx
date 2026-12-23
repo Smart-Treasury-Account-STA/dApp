@@ -1,28 +1,33 @@
 'use client'
 
-import { useId, useState } from 'react'
-
-import { ChevronDown } from 'lucide-react'
+import { useState } from 'react'
 
 import { membersAddHref } from '@/features/members/add-request'
+import { readPaymentAmount } from '@/features/payments/amount-input'
 import { beneficiaryLabel } from '@/features/payments/beneficiary-options'
 import type { Beneficiary } from '@/features/payments/beneficiary-options'
 import { SelectBeneficiaryDialog } from '@/features/payments/beneficiary-picker'
+import { monthCoverWarning } from '@/features/payments/month-cover'
 import {
   AmountField,
-  FieldHelper,
+  BeneficiaryField,
+  ReferenceField,
   TokenField,
-  fieldBoxClass,
 } from '@/features/payments/payment-fields'
 import { paymentApprovalText } from '@/features/payments/payment-request'
 import {
   availableBalance,
   balanceAfter,
   payGate,
+  withFieldProblem,
 } from '@/features/payments/payment-state'
 import {
   BalanceAfterValue,
+  DETAILS_SHARE,
+  FIELD_PAIR,
+  PAYMENT_ROW,
   PaymentSummary,
+  SUMMARY_SHARE,
   SummaryAmount,
   SummaryRow,
   cardClass,
@@ -33,10 +38,13 @@ import {
 } from '@/features/payments/use-beneficiaries'
 import { usePayNowReads } from '@/features/payments/use-pay-now-reads'
 import { usePaymentWrite } from '@/features/payments/use-payment-write'
+import {
+  referenceProblem,
+  referenceToSend,
+} from '@/features/records/payment-records'
+import { useUpcoming } from '@/features/records/queries'
 import { WriteConfirmDialog } from '@/features/treasury/components/write-confirm-dialog'
 import { useTreasuryContext } from '@/features/treasury/treasury-context'
-import { readAmountField } from '@/lib/amount'
-import { shortAddress } from '@/lib/display'
 import { treasuryHref } from '@/lib/shell'
 import { supportedTokens } from '@/lib/tokens'
 import type { Token } from '@/lib/tokens'
@@ -45,20 +53,23 @@ import { useWallet } from '@/providers/wallet-provider'
 
 /**
  * "Single payment", as `NewPayment.dc.html`: a beneficiary, a token and an
- * amount, then the Summary. "Pay" opens the confirm step; nothing is
- * signed before it.
+ * amount side by side, the creator's reference, then the Summary. "Pay"
+ * opens the confirm step; nothing is signed before it.
  */
 export function SinglePayment() {
-  const { contracts, smartAccountId } = useTreasuryContext()
+  const { contracts, record, smartAccountId } = useTreasuryContext()
   const { wallet } = useWallet()
+  const isCreator =
+    wallet.address !== null && wallet.address === record.ownerAddress
+  const [reference, setReference] = useState('')
   const [tokens] = useState(supportedTokens)
   const [token, setToken] = useState<Token>(() => tokens[0])
   const [beneficiary, setBeneficiary] = useState<Beneficiary | null>(null)
   const [amountText, setAmountText] = useState('')
   const [picking, setPicking] = useState(false)
-  const beneficiaryLabelId = useId()
 
   const reads = usePayNowReads(token, 'transfer')
+  const upcoming = useUpcoming(smartAccountId, wallet.address)
   const picker = usePickerBeneficiaries()
   const checks = useRecipientChecks(beneficiary ? [beneficiary] : [])
   const writes = usePaymentWrite({
@@ -66,6 +77,7 @@ export function SinglePayment() {
     onSpent: () => {
       setBeneficiary(null)
       setAmountText('')
+      setReference('')
     },
     wallet,
   })
@@ -74,10 +86,11 @@ export function SinglePayment() {
   const locked = writes.staging || writes.submitting
 
   const decimals = reads.decimals.data ?? null
-  const field = readAmountField(amountText, decimals)
+  const field = readPaymentAmount(amountText, decimals)
   const amount = field.units === '' ? null : BigInt(field.units)
   const balance = availableBalance(reads.holding)
-  const gate = payGate({
+  const referenceIssue = isCreator ? referenceProblem(reference) : null
+  const paymentGate = payGate({
     kind: 'transfer',
     mode: 'same',
     walletAddress: wallet.address,
@@ -92,105 +105,94 @@ export function SinglePayment() {
     amountText,
     holding: reads.holding,
   })
+  const gate = withFieldProblem(
+    paymentGate,
+    referenceIssue ? { field: 'reference', reason: referenceIssue } : null
+  )
   const securityHref = treasuryHref(smartAccountId, 'security')
+  const warning = monthCoverWarning({
+    amount,
+    asset: token.contractId,
+    balance: balance.kind === 'known' ? balance.units : null,
+    now: new Date(),
+    symbol: token.symbol,
+    upcoming: upcoming.status === 'success' ? upcoming.data : null,
+  })
 
   function pay() {
     if (!gate.ok || !beneficiary || amount === null || decimals === null) {
       return
     }
-    writes.stage({
-      kind: 'transfer',
-      asset: token.contractId,
-      unit: { decimals, symbol: token.symbol },
-      recipient: beneficiary,
-      amount,
-    })
+    writes.stage(
+      {
+        kind: 'transfer',
+        asset: token.contractId,
+        unit: { decimals, symbol: token.symbol },
+        recipient: beneficiary,
+        amount,
+      },
+      referenceToSend(reference, isCreator)
+    )
   }
 
   return (
-    <div className="grid items-stretch gap-5 xl:grid-cols-[minmax(0,1fr)_360px]">
+    // Single only: the two cards share one height, Pay at the bottom.
+    <div className={cn(PAYMENT_ROW, 'items-stretch')}>
       <section
         aria-labelledby="payment-details"
-        className={cn(cardClass, 'gap-5')}
+        className={cn(cardClass, DETAILS_SHARE, 'gap-5')}
       >
-        <h2 className="m-0 text-base font-semibold" id="payment-details">
+        <h2 className="m-0 text-[15px] font-semibold" id="payment-details">
           Details
         </h2>
 
-        <div className="grid gap-1.5">
-          <span className="text-sm font-medium" id={beneficiaryLabelId}>
-            Beneficiary
-          </span>
-          <button
-            aria-haspopup="dialog"
-            aria-labelledby={`${beneficiaryLabelId} ${beneficiaryLabelId}-value`}
-            className={cn(
-              fieldBoxClass,
-              'focus-visible:border-primary focus-visible:ring-primary/20 min-h-14 cursor-pointer justify-between py-2 text-left focus-visible:ring-3 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60'
-            )}
-            disabled={locked}
-            onClick={() => setPicking(true)}
-            type="button"
-          >
-            <span
-              className="flex min-w-0 flex-col"
-              id={`${beneficiaryLabelId}-value`}
-            >
-              {beneficiary ? (
-                <>
-                  <span
-                    className={cn(
-                      'truncate font-medium',
-                      beneficiary.name === null && 'font-mono'
-                    )}
-                  >
-                    {beneficiaryLabel(beneficiary)}
-                  </span>
-                  {beneficiary.name ? (
-                    <span className="text-muted-foreground font-mono text-xs">
-                      {shortAddress(beneficiary.address)}
-                    </span>
-                  ) : null}
-                </>
-              ) : (
-                <span className="text-faint">Select a beneficiary</span>
-              )}
-            </span>
-            <ChevronDown
-              aria-hidden
-              className="text-muted-foreground shrink-0"
-              size={16}
-            />
-          </button>
-          {beneficiary && !gate.ok && gate.field === 'beneficiaries' ? (
-            <FieldHelper problem>{gate.reason}</FieldHelper>
-          ) : null}
-        </div>
-
-        <TokenField
-          contracts={contracts}
+        <BeneficiaryField
           disabled={locked}
-          onChange={setToken}
-          per="payment"
-          securityHref={securityHref}
-          source={reads.source}
-          tokens={tokens}
-          value={token}
-        />
-
-        <AmountField
-          disabled={locked}
-          helper="Enter an amount"
-          label="Amount"
-          onTextChange={setAmountText}
+          onPick={() => setPicking(true)}
           problem={
-            amountText.trim() !== '' && !gate.ok && gate.field === 'amount'
+            beneficiary && !gate.ok && gate.field === 'beneficiaries'
               ? gate.reason
               : null
           }
-          symbol={token.symbol}
-          text={amountText}
+          value={beneficiary}
         />
+
+        <div className={FIELD_PAIR}>
+          <TokenField
+            contracts={contracts}
+            disabled={locked}
+            onChange={setToken}
+            per="payment"
+            securityHref={securityHref}
+            source={reads.source}
+            tokens={tokens}
+            value={token}
+          />
+
+          <AmountField
+            decimals={decimals}
+            disabled={locked}
+            helper="Enter an amount"
+            label="Amount"
+            onTextChange={setAmountText}
+            problem={
+              amountText.trim() !== '' && !gate.ok && gate.field === 'amount'
+                ? gate.reason
+                : null
+            }
+            symbol={token.symbol}
+            text={amountText}
+          />
+        </div>
+
+        {isCreator ? (
+          <ReferenceField
+            disabled={locked}
+            onChange={setReference}
+            showHelper
+            value={reference}
+          />
+        ) : null}
       </section>
 
       <PaymentSummary
@@ -203,6 +205,7 @@ export function SinglePayment() {
         }
         amountLabel="You send"
         cancelHref={treasuryHref(smartAccountId, 'overview')}
+        className={SUMMARY_SHARE}
         connected={wallet.address !== null}
         gate={gate}
         onPay={pay}
@@ -231,6 +234,7 @@ export function SinglePayment() {
         securityHref={securityHref}
         staging={writes.staging}
         submitting={writes.submitting}
+        warning={warning}
       />
 
       <SelectBeneficiaryDialog

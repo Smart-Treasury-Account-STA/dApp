@@ -1,10 +1,9 @@
 import { timingSafeEqual } from 'node:crypto'
 
 import { mayQueueForTreasury } from '@/lib/auth/treasuryAccess'
-import {
-  RELAYER_SESSION_COOKIE,
-  readSessionSubject,
-} from '@/lib/relayer/session'
+import { RELAYER_SESSION_COOKIE, readSessionClaim } from '@/lib/relayer/session'
+import type { SessionClaim } from '@/lib/relayer/session'
+import { readSessionEpoch, revokeSessions } from '@/lib/relayer/sessionEpochs'
 
 function tokensMatch(a: string, b: string) {
   const left = Buffer.from(a)
@@ -25,7 +24,7 @@ function readCookie(request: Request, name: string): string | undefined {
     }
     const key = part.slice(0, separatorIndex).trim()
     if (key === name) {
-      // The session cookie value is always `<strkey>.<digits>.<hex>` (see
+      // The session cookie value is always `<strkey>.<digits>.<digits>.<hex>` (see
       // createSessionValue), none of which can contain percent-encoded
       // bytes, so no decodeURIComponent is needed here (and it could
       // otherwise throw on a malformed cookie, turning a clean 401 into a
@@ -52,8 +51,25 @@ function hasHeaderToken(request: Request, adminToken: string) {
   return Boolean(headerToken && tokensMatch(headerToken, adminToken))
 }
 
+/** The cookie's address and epoch when this server minted it and it has not
+ * expired: no database read, so a forged cookie costs nothing. */
+function readCookieClaim(request: Request): SessionClaim | null {
+  const adminToken = process.env.RELAYER_ADMIN_TOKEN
+  if (!adminToken) return null
+  return readSessionClaim(
+    adminToken,
+    readCookie(request, RELAYER_SESSION_COOKIE)
+  )
+}
+
 /**
  * The address the request's relayer session cookie belongs to, or null.
+ * Every authenticated read goes through here.
+ *
+ * A cookie is a session only while its epoch is its address's current one
+ * (one primary-key lookup): signing out ends every copy. When the epoch
+ * cannot be read there is no session, never a pass -- including on a
+ * database without migration 0003, where no session could be revoked.
  *
  * Deliberately blind to `x-relayer-token`: that header authorizes one
  * operator call, it is not a session, and it names no address.
@@ -62,13 +78,31 @@ function hasHeaderToken(request: Request, adminToken: string) {
  * cannot read is still valid -- without it, a page refresh would prompt the
  * wallet to sign again while the server would still accept the call.
  */
-export function readRelayerSessionSubject(request: Request): string | null {
-  const adminToken = process.env.RELAYER_ADMIN_TOKEN
-  if (!adminToken) return null
-  return readSessionSubject(
-    adminToken,
-    readCookie(request, RELAYER_SESSION_COOKIE)
-  )
+export async function readRelayerSessionSubject(
+  request: Request
+): Promise<string | null> {
+  const claim = readCookieClaim(request)
+  if (!claim) return null
+  try {
+    return (await readSessionEpoch(claim.subject)) === claim.epoch
+      ? claim.subject
+      : null
+  } catch (error) {
+    console.error('Could not read the session epoch; no session.', error)
+    return null
+  }
+}
+
+/**
+ * Ends every session of the address the request's cookie belongs to, if
+ * the cookie is a live session: a revoked or forged one revokes nothing.
+ * Returns whether sessions were revoked; throws when the epoch cannot be
+ * written.
+ */
+export async function revokeRelayerSessions(request: Request) {
+  const claim = readCookieClaim(request)
+  if (!claim) return false
+  return revokeSessions(claim.subject, claim.epoch)
 }
 
 /**
@@ -105,15 +139,11 @@ export async function requireTreasuryAccess(
   request: Request,
   smartAccountId: string
 ) {
-  const adminToken = requireAdminToken()
-  if (hasHeaderToken(request, adminToken)) {
+  if (hasHeaderToken(request, requireAdminToken())) {
     return
   }
 
-  const subject = readSessionSubject(
-    adminToken,
-    readCookie(request, RELAYER_SESSION_COOKIE)
-  )
+  const subject = await readRelayerSessionSubject(request)
   if (!subject) {
     throw new Error('Unauthorized relayer request.')
   }

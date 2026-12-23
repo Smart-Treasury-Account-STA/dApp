@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomUUID } from 'node:crypto'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { requireRelayerTrigger } from '@/lib/relayer/qstash'
 
@@ -56,6 +56,7 @@ describe('requireRelayerTrigger', () => {
     process.env.QSTASH_CURRENT_SIGNING_KEY = currentKey
     process.env.QSTASH_NEXT_SIGNING_KEY = nextKey
     delete process.env.QSTASH_RELAYER_RUN_URL
+    delete process.env.QSTASH_RELAYER_INDEX_URL
   })
 
   afterEach(() => {
@@ -63,6 +64,7 @@ describe('requireRelayerTrigger', () => {
     delete process.env.QSTASH_CURRENT_SIGNING_KEY
     delete process.env.QSTASH_NEXT_SIGNING_KEY
     delete process.env.QSTASH_RELAYER_RUN_URL
+    delete process.env.QSTASH_RELAYER_INDEX_URL
   })
 
   it('accepts a request QStash signed with the current key', async () => {
@@ -135,6 +137,87 @@ describe('requireRelayerTrigger', () => {
     await expect(
       requireRelayerTrigger(request({ signature }), body)
     ).resolves.toBe('qstash')
+  })
+
+  describe('for the indexer, pinned on QSTASH_RELAYER_INDEX_URL', () => {
+    const indexUrl = 'https://sta-dapp.vercel.app/app/api/relayer/index'
+
+    it("refuses the run route's signature", async () => {
+      process.env.QSTASH_RELAYER_RUN_URL = runUrl
+      process.env.QSTASH_RELAYER_INDEX_URL = indexUrl
+      const body = ''
+      const signature = mintSignature({ key: currentKey, body, url: runUrl })
+
+      await expect(
+        requireRelayerTrigger(
+          request({ signature }),
+          body,
+          'QSTASH_RELAYER_INDEX_URL'
+        )
+      ).rejects.toThrow('Unauthorized relayer request.')
+    })
+
+    describe('in production, with the pin unset', () => {
+      beforeEach(() => {
+        vi.stubEnv('NODE_ENV', 'production')
+      })
+      afterEach(() => {
+        vi.unstubAllEnvs()
+      })
+
+      it('refuses every QStash delivery, naming the variable', async () => {
+        const body = ''
+        const signature = mintSignature({
+          key: currentKey,
+          body,
+          url: indexUrl,
+        })
+
+        await expect(
+          requireRelayerTrigger(
+            request({ signature }),
+            body,
+            'QSTASH_RELAYER_INDEX_URL'
+          )
+        ).rejects.toThrow(
+          'QSTASH_RELAYER_INDEX_URL must be set in production before QStash can trigger this route.'
+        )
+      })
+
+      it('still lets the operator in', async () => {
+        await expect(
+          requireRelayerTrigger(
+            request({ token: adminToken }),
+            '',
+            'QSTASH_RELAYER_INDEX_URL'
+          )
+        ).resolves.toBe('operator')
+      })
+
+      it("leaves the run route's unset pin as it was", async () => {
+        const body = ''
+        const signature = mintSignature({ key: currentKey, body })
+
+        await expect(
+          requireRelayerTrigger(request({ signature }), body)
+        ).resolves.toBe('qstash')
+      })
+    })
+
+    it('accepts a signature for the index route', async () => {
+      process.env.QSTASH_RELAYER_RUN_URL = runUrl
+      process.env.QSTASH_RELAYER_INDEX_URL = indexUrl
+      const body = ''
+      const signature = mintSignature({ key: currentKey, body, url: indexUrl })
+
+      await expect(
+        requireRelayerTrigger(
+          request({ signature }),
+          body,
+          'QSTASH_RELAYER_INDEX_URL'
+        )
+      ).resolves.toBe('qstash')
+    })
   })
 
   it('reports a configuration error when a signature arrives but no signing key is set', async () => {

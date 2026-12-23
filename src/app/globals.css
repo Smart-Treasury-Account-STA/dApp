@@ -14,8 +14,16 @@
   --card: #ffffff;
   --card-foreground: #0b1b4d;
   --card-subtle: #fafbfd;
+  /* A surface raised above a muted track: the selected segment. */
+  --card-raised: #ffffff;
   --popover: #ffffff;
   --popover-foreground: #0b1b4d;
+  /* The track a segmented control's choices sit in. */
+  --segment-track: #f0f2f7;
+  /* A highlighted box on a card: the deposit's treasury address. */
+  --card-highlight: #f7f9ff;
+  /* A listbox option that is checked. */
+  --option-selected: #f5f8ff;
 
   /* Text: secondary (descriptions) and muted (hints, placeholders) */
   --muted: #eef1f6;
@@ -49,6 +57,11 @@
   --danger-soft: #fdecea;
   --destructive: #a8251b;
   --destructive-foreground: #ffffff;
+  /* The Summary's "won't be covered" box: its own amber, apart from the
+   * warning pair. */
+  --caution-soft: #fff7e8;
+  --caution: #6b3a00;
+  --caution-icon: #a35200;
 
   /* Status dots: brighter than the text tones (the network badge) */
   --signal-success: #12a363;
@@ -58,12 +71,16 @@
   --border: #e3e7ef;
   --border-strong: #d5dbe7;
   --input: #d5dbe7;
+  /* A form field's box, a step darker than `--input`. */
+  --field-border: #c9d0de;
+  --checkbox-border: #b9c2d6;
   --ring: #2551e0;
 
   /* Elevation: the dialog backdrop and the shadows' colours */
   --overlay: rgba(11, 27, 77, 0.45);
   --shadow-dialog-color: rgba(11, 27, 77, 0.28);
   --shadow-popover-color: rgba(11, 27, 77, 0.14);
+  --shadow-segment-color: rgba(11, 27, 77, 0.12);
 
   /* The sign-in page's navy panel and what sits on it */
   --hero: #0b1b4d;
@@ -82,8 +99,12 @@
   --card: #121933;
   --card-foreground: #e8ecf7;
   --card-subtle: #161e3b;
+  --card-raised: #2a3560;
   --popover: #121933;
   --popover-foreground: #e8ecf7;
+  --segment-track: #19203d;
+  --card-highlight: #172045;
+  --option-selected: #18234a;
 
   --muted: #1c2442;
   --muted-foreground: #a3acc6;
@@ -115,6 +136,9 @@
   /* Darker than the brief's #E5534B, so white text keeps 4.5:1. */
   --destructive: #cc3d35;
   --destructive-foreground: #ffffff;
+  --caution-soft: #33250e;
+  --caution: #f8c77a;
+  --caution-icon: #f5a742;
 
   --signal-success: #4ade9b;
   --signal-warning: #f5b65a;
@@ -122,11 +146,14 @@
   --border: #253052;
   --border-strong: #33406a;
   --input: #33406a;
+  --field-border: #3d4b7a;
+  --checkbox-border: #4a5785;
   --ring: #6a93ff;
 
   --overlay: rgba(3, 6, 16, 0.72);
   --shadow-dialog-color: rgba(0, 0, 0, 0.55);
   --shadow-popover-color: rgba(0, 0, 0, 0.4);
+  --shadow-segment-color: rgba(0, 0, 0, 0.4);
 
   /* Still navy, and set apart from the near-black page beside it. */
   --hero: #111c4a;
@@ -143,8 +170,12 @@
   --color-card: var(--card);
   --color-card-foreground: var(--card-foreground);
   --color-card-subtle: var(--card-subtle);
+  --color-card-raised: var(--card-raised);
   --color-popover: var(--popover);
   --color-popover-foreground: var(--popover-foreground);
+  --color-segment-track: var(--segment-track);
+  --color-card-highlight: var(--card-highlight);
+  --color-option-selected: var(--option-selected);
   --color-muted: var(--muted);
   --color-muted-foreground: var(--muted-foreground);
   --color-faint: var(--faint);
@@ -169,11 +200,16 @@
   --color-danger-soft: var(--danger-soft);
   --color-destructive: var(--destructive);
   --color-destructive-foreground: var(--destructive-foreground);
+  --color-caution-soft: var(--caution-soft);
+  --color-caution: var(--caution);
+  --color-caution-icon: var(--caution-icon);
   --color-signal-success: var(--signal-success);
   --color-signal-warning: var(--signal-warning);
   --color-border: var(--border);
   --color-border-strong: var(--border-strong);
   --color-input: var(--input);
+  --color-field-border: var(--field-border);
+  --color-checkbox-border: var(--checkbox-border);
   --color-ring: var(--ring);
   --color-overlay: var(--overlay);
   --color-hero: var(--hero);
@@ -194,6 +230,9 @@
 @theme inline {
   --shadow-dialog: 0 24px 64px var(--shadow-dialog-color);
   --shadow-popover: 0 16px 40px var(--shadow-popover-color);
+  --shadow-listbox: 0 12px 32px var(--shadow-popover-color);
+  --shadow-segment: 0 1px 2px var(--shadow-segment-color);
+  --shadow-tab: 0 1px 2px var(--shadow-popover-color);
 }
 
 /* In the base layer, not unlayered: unlayered rules beat every Tailwind

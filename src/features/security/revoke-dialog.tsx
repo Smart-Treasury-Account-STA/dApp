@@ -15,14 +15,19 @@ import {
 } from '@/components/ui/dialog'
 import { WarningNote } from '@/features/members/member-dialogs'
 import { formatWhen } from '@/features/members/members-state'
+import { recordKeys } from '@/features/records/queries'
+import { sessionForRecords } from '@/features/records/record-session'
+import { postIntentCancellation } from '@/features/records/records-client'
 import {
   type RevokeRowStatus,
   describeWriteError,
   revokeProgress,
+  revokeSignInNote,
   revokeStep,
   runRevocations,
 } from '@/features/security/security-state'
 import { useAssetDecimals, useAssetSymbol } from '@/features/treasury/queries'
+import { useSessionFor } from '@/features/treasury/use-treasury-names'
 import {
   formatTokenAmount,
   shortAddress,
@@ -35,6 +40,7 @@ import type { RelayerJobRecord } from '@/lib/relayer/types'
 import type { ScheduledIntentRecord } from '@/lib/scheduledIntents'
 import { getLatestLedger, loadScheduledIntent } from '@/lib/stellarClient'
 import { cancelScheduledPaymentOperation } from '@/lib/treasuryWrites'
+import { walletCanSignIn } from '@/lib/walletCapabilities'
 import { executeWriteOperation, walletSigner } from '@/lib/writeAuth'
 
 type RowStatus = RevokeRowStatus
@@ -147,6 +153,7 @@ export function RevokeDialog({
   retentionLedgers,
   smartAccountId,
   walletAddress,
+  walletName,
 }: {
   contracts: ContractSet
   /** The schedules to cancel, fixed when the window opened; null closes it. */
@@ -161,11 +168,17 @@ export function RevokeDialog({
   retentionLedgers: number | undefined
   smartAccountId: string
   walletAddress: string | null
+  /** The connected wallet's kit name, to know whether it can sign in. */
+  walletName: string | null
 }) {
   const queryClient = useQueryClient()
+  const session = useSessionFor(walletAddress)
   const [statuses, setStatuses] = useState<Record<string, RowStatus>>({})
   const [running, setRunning] = useState(false)
   const stopRequested = useRef(false)
+  // Whether a wallet session was had for this run: what recording each
+  // cancellation needs.
+  const recordable = useRef(false)
   const [stopping, setStopping] = useState(false)
   const list = intents ?? []
   const statusOf = (intentId: string): RowStatus =>
@@ -209,6 +222,18 @@ export function RevokeDialog({
         }).title
       )
     }
+    // Recorded by its intent (the server finds the order, however old),
+    // which blocks its relayer job at once. Never an error: the cancel
+    // happened on chain whatever the record says.
+    if (recordable.current) {
+      void postIntentCancellation(smartAccountId, intentId, receipt.hash).then(
+        (result) => {
+          if (!result.ok) {
+            console.warn('The cancellation was not recorded:', result.error)
+          }
+        }
+      )
+    }
     return 'cancelled'
   }
 
@@ -218,6 +243,7 @@ export function RevokeDialog({
     setStopping(false)
     setRunning(true)
     try {
+      recordable.current = await openRecordSession(walletAddress)
       await runRevocations({
         intentIds: progress.next,
         attempt,
@@ -232,9 +258,34 @@ export function RevokeDialog({
       void queryClient.invalidateQueries({
         queryKey: ['relayer-jobs', smartAccountId],
       })
+      void queryClient.invalidateQueries({
+        queryKey: recordKeys.all(smartAccountId),
+      })
     }
   }
 
+  /** A wallet session to record the cancellations (one sign-in prompt
+   * when there is none). False when none can be had: the cancels still
+   * run, unrecorded until the indexer finds them. */
+  async function openRecordSession(address: string): Promise<boolean> {
+    try {
+      await sessionForRecords({
+        address,
+        queryClient,
+        required: true,
+        walletName,
+      })
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  const signInNote = revokeSignInNote({
+    canSignIn: walletCanSignIn(walletName),
+    sessionActive: session.active,
+    sessionAvailable: session.available,
+  })
   const count = list.length
   const runLabel =
     progress.nextKind === 'retry'
@@ -297,14 +348,19 @@ export function RevokeDialog({
         </div>
 
         <div className="border-muted flex flex-wrap items-center justify-between gap-3 border-t pt-4">
-          <span
-            className={`max-w-[280px] text-[13px] leading-snug ${
-              progress.nextKind === 'retry'
-                ? 'text-danger font-medium'
-                : 'text-muted-foreground'
-            }`}
-          >
-            {footer}
+          <span className="grid max-w-[280px] gap-1.5 text-[13px] leading-snug">
+            <span
+              className={
+                progress.nextKind === 'retry'
+                  ? 'text-danger font-medium'
+                  : 'text-muted-foreground'
+              }
+            >
+              {footer}
+            </span>
+            {signInNote && !progress.done ? (
+              <span className="text-muted-foreground">{signInNote}</span>
+            ) : null}
           </span>
           {progress.done ? (
             <Button className="h-11 rounded-[10px] px-5" onClick={close}>

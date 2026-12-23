@@ -295,7 +295,7 @@ function PickedField({
   return (
     <div className="grid gap-1.5">
       <span className="text-muted-foreground text-xs font-medium">{label}</span>
-      <div className="border-border-strong bg-card flex min-h-12 items-center justify-between gap-3 rounded-lg border px-3 py-2 text-sm">
+      <div className="border-primary bg-card flex min-h-[52px] items-center justify-between gap-3 rounded-[10px] border-2 px-[13px] py-1.5 text-sm">
         {children}
         <ChevronUp
           aria-hidden
@@ -414,7 +414,7 @@ function BeneficiaryListbox({
     ) : null
 
   return (
-    <div className="border-border bg-card shadow-popover grid gap-2 rounded-xl border p-2">
+    <div className="border-border-strong bg-card shadow-listbox grid gap-2 rounded-[10px] border p-2">
       <div className="relative">
         <Search
           aria-hidden
@@ -431,7 +431,7 @@ function BeneficiaryListbox({
           aria-expanded
           aria-label="Search beneficiaries"
           autoComplete="off"
-          className="border-input bg-card text-foreground placeholder:text-faint focus-visible:border-primary focus-visible:ring-primary/20 flex min-h-10 w-full rounded-lg border py-2 pr-3 pl-9 text-sm focus-visible:ring-3 focus-visible:outline-none"
+          className="border-input bg-card text-foreground placeholder:text-faint focus-visible:border-primary focus-visible:ring-primary/20 flex min-h-11 w-full rounded-lg border py-2 pr-3 pl-9 text-sm focus-visible:ring-3 focus-visible:outline-none"
           onChange={(event) => {
             setQuery(event.target.value)
             setActiveIndex(0)
@@ -466,8 +466,12 @@ function BeneficiaryListbox({
               aria-disabled={disabled || undefined}
               aria-selected={selected}
               className={cn(
-                'flex cursor-pointer items-center gap-3 rounded-lg px-3 py-2.5 text-sm',
-                selected ? 'bg-primary-soft' : 'hover:bg-background',
+                'flex min-h-11 cursor-pointer items-center gap-3 rounded-lg px-3 py-1 text-sm',
+                selected
+                  ? multiple
+                    ? 'bg-option-selected'
+                    : 'bg-primary-soft'
+                  : 'hover:bg-background',
                 index === active && !selected && 'bg-background',
                 index === active && 'ring-ring ring-2 ring-inset',
                 disabled && 'cursor-not-allowed'
@@ -484,10 +488,10 @@ function BeneficiaryListbox({
                 <span
                   aria-hidden
                   className={cn(
-                    'flex size-[18px] shrink-0 items-center justify-center rounded-[5px] border',
+                    'flex size-[18px] shrink-0 items-center justify-center rounded-[5px] border-[1.5px]',
                     selected
                       ? 'bg-primary border-primary text-primary-foreground'
-                      : 'border-border-strong bg-card',
+                      : 'border-checkbox-border bg-card',
                     disabled && 'opacity-50'
                   )}
                 >
@@ -525,7 +529,7 @@ function BeneficiaryListbox({
               {!multiple && selected ? (
                 <Check
                   aria-hidden
-                  className="text-info shrink-0"
+                  className="text-primary dark:text-info shrink-0"
                   size={16}
                   strokeWidth={2.2}
                 />

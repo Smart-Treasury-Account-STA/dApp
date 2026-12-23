@@ -12,6 +12,7 @@ import {
 import { BeneficiariesCard } from '@/features/members/beneficiaries-card'
 import { GuardiansCard } from '@/features/members/guardians-card'
 import { SignersCard } from '@/features/members/signers-card'
+import { postChanges } from '@/features/records/records-client'
 import { useStagedWrite } from '@/features/security/use-staged-write'
 import { WriteConfirmDialog } from '@/features/treasury/components/write-confirm-dialog'
 import { useTreasurySnapshot } from '@/features/treasury/queries'
@@ -26,7 +27,7 @@ import { useWallet } from '@/providers/wallet-provider'
  * confirm step shows each change and its consequences before any signature.
  */
 export function MembersPage() {
-  const { contracts } = useTreasuryContext()
+  const { contracts, smartAccountId } = useTreasuryContext()
   const { wallet } = useWallet()
   const snapshotQuery = useTreasurySnapshot(
     simulationSourceAddress(wallet.address),
@@ -36,6 +37,7 @@ export function MembersPage() {
     contracts,
     currentVersion: snapshotQuery.data?.policyVersion ?? 1,
     wallet,
+    record: (txHash) => postChanges(smartAccountId, txHash),
   })
   const pending = writes.pending
 

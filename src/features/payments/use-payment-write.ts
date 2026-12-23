@@ -21,6 +21,12 @@ import type {
   PreparedPayment,
 } from '@/features/payments/payment-request'
 import { balanceProblem } from '@/features/payments/payment-state'
+import { recordKeys } from '@/features/records/queries'
+import { sessionForRecords } from '@/features/records/record-session'
+import {
+  postLandedOrder,
+  postSignedOrder,
+} from '@/features/records/records-client'
 import { describeWriteError } from '@/features/security/security-state'
 import type { StagedWrite } from '@/features/treasury/components/write-confirm-dialog'
 import {
@@ -57,6 +63,9 @@ type StagedPayment = {
   write: StagedWrite
   prepared: PreparedPayment
   request: PaymentRequest
+  /** Set when the record routes will take it (a session is open), with
+   * the creator's reference to keep; null leaves it to the indexer. */
+  record: { reference: string | null } | null
 }
 
 type StageResult =
@@ -85,6 +94,19 @@ function trackedSigner(address: string) {
     },
   }
   return { signer, state }
+}
+
+/**
+ * Records a payment beside its chain write: the signed envelope as soon as
+ * the wallet has signed, then the landed transaction once confirmed. Both
+ * are verified by the server against the chain, and both are quiet: a
+ * refused or lost record never turns a payment into an error, and the
+ * indexer still finds a payment nobody recorded (without its reference).
+ */
+function quietRecord(promise: Promise<{ ok: boolean }>) {
+  void promise.then((result) => {
+    if (!result.ok) console.warn('The payment record was refused.', result)
+  })
 }
 
 /**
@@ -122,9 +144,11 @@ export function usePaymentWrite({
   const stageMutation = useMutation({
     mutationFn: async ({
       nonce,
+      reference,
       request,
     }: {
       nonce: string
+      reference: string | null
       request: PaymentRequest
     }): Promise<StageResult> => {
       const address = wallet.address
@@ -181,6 +205,15 @@ export function usePaymentWrite({
         staleTime: 30_000,
       })
       const operation = displayOperation(request, contracts.smartAccount, nonce)
+      // Last, so a payment refused above never asked for a sign-in. Only a
+      // reference makes a session required: without one, the payment is
+      // recorded if a session is open, by the indexer otherwise.
+      const recording = await sessionForRecords({
+        address,
+        queryClient,
+        required: reference !== null,
+        walletName: wallet.walletName,
+      })
       return {
         ok: true,
         staged: {
@@ -199,6 +232,7 @@ export function usePaymentWrite({
           },
           prepared,
           request,
+          record: recording ? { reference } : null,
         },
       }
     },
@@ -222,14 +256,47 @@ export function usePaymentWrite({
   })
 
   const writeMutation = useMutation({
-    mutationFn: async ({ prepared }: StagedPayment): Promise<WriteResult> => {
+    mutationFn: async ({
+      prepared,
+      record,
+    }: StagedPayment): Promise<WriteResult> => {
       if (!wallet.address) throw new Error('Connect a wallet first.')
       const { signer, state } = trackedSigner(wallet.address)
+      const smartAccountId = contracts.smartAccount
+      const options = record
+        ? {
+            onSigned: (signedEnvelopeXdr: string) =>
+              quietRecord(
+                postSignedOrder(smartAccountId, {
+                  signedEnvelopeXdr,
+                  reference: record.reference,
+                })
+              ),
+          }
+        : {}
       try {
         const receipt =
           prepared.kind === 'transfer'
-            ? await approveAndSubmitTransfer(signer, prepared.draft, contracts)
-            : await approveAndSubmitSplit(signer, prepared.draft, contracts)
+            ? await approveAndSubmitTransfer(
+                signer,
+                prepared.draft,
+                contracts,
+                options
+              )
+            : await approveAndSubmitSplit(
+                signer,
+                prepared.draft,
+                contracts,
+                options
+              )
+        if (record && receipt.status === 'SUCCESS') {
+          quietRecord(
+            postLandedOrder(smartAccountId, {
+              txHash: receipt.hash,
+              reference: record.reference,
+            })
+          )
+        }
         return { kind: 'receipt', receipt }
       } catch (error) {
         return { kind: 'error', error, signed: state.signed }
@@ -259,6 +326,9 @@ export function usePaymentWrite({
       if (decision.nonce === 'renew') setNonce(makeNonce())
       if (result.kind === 'receipt' || result.signed) {
         void queryClient.invalidateQueries({ queryKey: ['treasury'] })
+        void queryClient.invalidateQueries({
+          queryKey: recordKeys.all(contracts.smartAccount),
+        })
       }
       if (decision.next === 'overview') {
         router.push(treasuryHref(contracts.smartAccount, 'overview'))
@@ -275,8 +345,9 @@ export function usePaymentWrite({
   })
 
   return {
-    stage: (request: PaymentRequest) =>
-      stageMutation.mutate({ nonce, request }),
+    /** `reference`: the creator's, as `referenceToSend` gives it. */
+    stage: (request: PaymentRequest, reference: string | null) =>
+      stageMutation.mutate({ nonce, reference, request }),
     staging: stageMutation.isPending,
     pending: staged?.write ?? null,
     // A no-op while the wallet is signing: the payment would still be sent

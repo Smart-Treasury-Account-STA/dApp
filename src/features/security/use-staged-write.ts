@@ -4,6 +4,7 @@ import { useState } from 'react'
 
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 
+import type { RecordResult } from '@/features/records/records-client'
 import { describeWriteError } from '@/features/security/security-state'
 import type { StagedWrite } from '@/features/treasury/components/write-confirm-dialog'
 import { showNoticeToast } from '@/features/treasury/notice-toast'
@@ -14,7 +15,7 @@ import { simulateWriteOperation } from '@/lib/stellarClient'
 import type { WriteOperation } from '@/lib/treasuryWrites'
 import { executeWriteOperation, walletSigner } from '@/lib/writeAuth'
 import { collectWriteWarnings } from '@/lib/writeWarnings'
-import type { ContextRule, WalletState } from '@/types'
+import type { ContextRule, TransactionReceipt, WalletState } from '@/types'
 
 export type StageRequest = {
   operation: WriteOperation
@@ -37,7 +38,7 @@ export type StageRequest = {
    * never on a rejected or still-unknown transaction: for what must follow
    * only a write that happened, such as forgetting a removed member's name.
    */
-  onConfirmed?: () => void
+  onConfirmed?: (receipt: TransactionReceipt) => void
 }
 
 /**
@@ -51,6 +52,7 @@ export function useStagedWrite({
   currentVersion,
   wallet,
   onWritten,
+  record,
 }: {
   contracts: ContractSet
   currentVersion: number
@@ -58,6 +60,13 @@ export function useStagedWrite({
   /** Runs after a write was submitted, whatever its outcome, once
    * `['treasury']` is invalidated. */
   onWritten?: () => void
+  /**
+   * Records a confirmed write with the server (a change, a deposit), so
+   * Activity lists it at once. Never turns the write into an error: a
+   * refusal is logged, and a missing wallet session (401) is left to the
+   * indexer.
+   */
+  record?: (txHash: string) => Promise<RecordResult<unknown>>
 }) {
   const queryClient = useQueryClient()
   const [pending, setPending] = useState<StagedWrite | null>(null)
@@ -120,7 +129,16 @@ export function useStagedWrite({
       setPending(null)
       void queryClient.invalidateQueries({ queryKey: ['treasury'] })
       onWritten?.()
-      if (isConfirmed(receipt)) request?.onConfirmed?.()
+      if (!isConfirmed(receipt)) return
+      request?.onConfirmed?.(receipt)
+      if (record) {
+        void record(receipt.hash).then((result) => {
+          if (!result.ok && result.status !== 401) {
+            console.warn('The write was not recorded:', result.error)
+          }
+          void queryClient.invalidateQueries({ queryKey: ['records'] })
+        })
+      }
     },
     onError: (error) => {
       showNoticeToast({

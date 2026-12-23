@@ -76,6 +76,19 @@ curl -X POST "https://qstash.upstash.io/v2/schedules/https://sta-dapp.vercel.app
 
 A run polls each submitted transaction for up to about three minutes. Leave `Upstash-Timeout` at the plan default and keep the Vercel function's maximum duration above that window, otherwise a run cut off mid-poll leaves its job in `executing`.
 
+### Payment indexer
+
+`POST /api/relayer/index` runs one indexer pass, in phases that each get a share of the budget so no flood can starve the next: it reads each registered treasury's own contracts' events since its cursor and records payments, children paid, cancellations and member or security changes made outside the app; settles pending payments; extends the TTL of live intents within 7 days of expiry (`extend_intent_ttl`, paid by `RELAYER_EXECUTOR_SECRET`'s account; skipped without it); then reads the token transfers into each treasury, a separate stream anyone can flood, with the time left. It alerts `RELAYER_ALERT_WEBHOOK_URL` when a cursor lags past half the RPC's event retention. The first pass over the full retention window may need a second pass, and alerts until it catches up. The RPC keeps events for about 7 days, so the schedule must run well within that: hourly.
+
+It is triggered like the run: the operator token, or a QStash schedule whose destination is pinned in `QSTASH_RELAYER_INDEX_URL` (same signing keys).
+
+```bash
+curl -X POST "https://qstash.upstash.io/v2/schedules/https://sta-dapp.vercel.app/app/api/relayer/index" \
+  -H "Authorization: Bearer $QSTASH_TOKEN" \
+  -H "Upstash-Cron: 0 * * * *" \
+  -H "Upstash-Retries: 2"
+```
+
 ## Environment Variables
 
 Copy one of the two examples to `.env.local`:
@@ -112,6 +125,7 @@ Server-only relayer variables:
 - `DATABASE_URL`: the Neon branch for this environment (`mainnet` in production, `testnet` for the testnet deployment).
 - `QSTASH_CURRENT_SIGNING_KEY`, `QSTASH_NEXT_SIGNING_KEY`: optional, QStash signing keys that let a schedule call the run endpoint (see above).
 - `QSTASH_RELAYER_RUN_URL`: optional, the exact destination the QStash schedule was registered with; signatures for any other URL are refused.
+- `QSTASH_RELAYER_INDEX_URL`: the same for the payment indexer schedule (`/api/relayer/index`); required in production for that schedule: unset, its QStash deliveries are refused (the operator token still works).
 
 ## Architecture
 

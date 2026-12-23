@@ -56,4 +56,45 @@ describe('POST /api/relayer/run', () => {
     const body = (await response.json()) as { error: string }
     expect(body.error).not.toMatch(/WEBHOOK/)
   })
+
+  it('answers 500 without the failure in its body, logging it on the server', async () => {
+    const failure = new Error(
+      'fetch failed: https://rpc.example.test/key-123 timed out'
+    )
+    runMock.mockRejectedValue(failure)
+
+    const response = await POST(request())
+
+    expect(response.status).toBe(500)
+    expect(await response.json()).toEqual({
+      error: 'Relayer pass failed; see server logs.',
+    })
+    expect(console.error).toHaveBeenCalledWith('Relayer pass failed.', failure)
+  })
+
+  it('reads a pass failure that says Unauthorized as a failed pass, not a bad trigger', async () => {
+    runMock.mockRejectedValue(
+      new Error('401 Unauthorized: https://rpc.example.test/key-123')
+    )
+
+    const response = await POST(request())
+
+    expect(response.status).toBe(500)
+    expect(await response.json()).toEqual({
+      error: 'Relayer pass failed; see server logs.',
+    })
+  })
+
+  it('reads a pass failure that names QSTASH_ as a failed pass, not configuration', async () => {
+    runMock.mockRejectedValue(
+      new Error('QSTASH_TOKEN rejected by https://qstash.example.test')
+    )
+
+    const response = await POST(request())
+
+    expect(response.status).toBe(500)
+    expect(await response.json()).toEqual({
+      error: 'Relayer pass failed; see server logs.',
+    })
+  })
 })

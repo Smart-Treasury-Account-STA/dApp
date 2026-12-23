@@ -10,6 +10,8 @@ import {
 } from 'react'
 import type { ReactNode } from 'react'
 
+import { toast } from 'sonner'
+
 import { closeRelayerSession } from '@/features/treasury/relayer-client'
 import {
   connectWallet as connectWalletImpl,
@@ -88,7 +90,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
 
   // Reconnects the wallet of the last visit, silently (see walletRestore.ts:
   // Freighter only). A failed restore forgets the wallet but does not call
-  // `disconnect`, which would also clear the session cookie: a locked
+  // `disconnect`, which would also revoke the session: a locked
   // extension must not cost a new signature once it is unlocked.
   useEffect(() => {
     let cancelled = false
@@ -126,18 +128,21 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     return { wallet: connected, network: status }
   }, [])
 
-  // Disconnecting also clears this browser's session cookie, which would
-  // otherwise outlive the connection by up to eight hours (a copy of it
-  // stays valid until it expires: sessions are not revocable server-side).
-  // Not awaited --
+  // Disconnecting also signs out of the relayer, which revokes the session
+  // on the server (every copy of the cookie) and clears this browser's: it
+  // would otherwise outlive the connection by up to seven days. Not awaited --
   // closeRelayerSession never rejects, and the wallet must drop at once
-  // whether or not the server answers.
+  // whether or not the server answers. When the sign-out is not known to
+  // be complete (copies not revoked, or the server not reached), the
+  // warning it resolves with is shown.
   const disconnect = useCallback(() => {
     personActed.current = true
     forgetConnectedWallet(browserWalletStorage())
     disconnectWalletImpl()
     setWallet(initialWallet)
-    void closeRelayerSession()
+    void closeRelayerSession().then((problem) => {
+      if (problem) toast.warning(problem)
+    })
     setNetwork(null)
   }, [])
 

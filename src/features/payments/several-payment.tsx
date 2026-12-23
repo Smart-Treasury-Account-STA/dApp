@@ -5,15 +5,18 @@ import { useId, useState } from 'react'
 import { Plus, X } from 'lucide-react'
 
 import { membersAddHref } from '@/features/members/add-request'
+import { readPaymentAmount } from '@/features/payments/amount-input'
 import {
   beneficiaryLabel,
   rowReason,
 } from '@/features/payments/beneficiary-options'
 import type { Beneficiary } from '@/features/payments/beneficiary-options'
 import { AddBeneficiariesDialog } from '@/features/payments/beneficiary-picker'
+import { monthCoverWarning } from '@/features/payments/month-cover'
 import {
   AmountField,
   FieldHelper,
+  ReferenceField,
   TokenField,
 } from '@/features/payments/payment-fields'
 import { paymentApprovalText } from '@/features/payments/payment-request'
@@ -25,11 +28,16 @@ import {
   rowAmounts,
   rowsAboveLimit,
   summaryRecipients,
+  withFieldProblem,
 } from '@/features/payments/payment-state'
 import type { AmountMode } from '@/features/payments/payment-state'
 import {
   BalanceAfterValue,
+  DETAILS_SHARE,
+  FIELD_PAIR,
+  PAYMENT_ROW,
   PaymentSummary,
+  SUMMARY_SHARE,
   SummaryAmount,
   SummaryRow,
   cardClass,
@@ -41,9 +49,13 @@ import {
 } from '@/features/payments/use-beneficiaries'
 import { usePayNowReads } from '@/features/payments/use-pay-now-reads'
 import { usePaymentWrite } from '@/features/payments/use-payment-write'
+import {
+  referenceProblem,
+  referenceToSend,
+} from '@/features/records/payment-records'
+import { useUpcoming } from '@/features/records/queries'
 import { WriteConfirmDialog } from '@/features/treasury/components/write-confirm-dialog'
 import { useTreasuryContext } from '@/features/treasury/treasury-context'
-import { readAmountField } from '@/lib/amount'
 import { formatTokenAmount, shortAddress } from '@/lib/display'
 import { treasuryHref } from '@/lib/shell'
 import { supportedTokens } from '@/lib/tokens'
@@ -69,8 +81,11 @@ export function SeveralPayment({
   mode: AmountMode
   onModeChange: (mode: AmountMode) => void
 }) {
-  const { contracts, smartAccountId } = useTreasuryContext()
+  const { contracts, record, smartAccountId } = useTreasuryContext()
   const { wallet } = useWallet()
+  const isCreator =
+    wallet.address !== null && wallet.address === record.ownerAddress
+  const [reference, setReference] = useState('')
   const [tokens] = useState(supportedTokens)
   const [token, setToken] = useState<Token>(() => tokens[0])
   const [rows, setRows] = useState<Beneficiary[]>([])
@@ -79,6 +94,7 @@ export function SeveralPayment({
   const listLabelId = useId()
 
   const reads = usePayNowReads(token, 'split')
+  const upcoming = useUpcoming(smartAccountId, wallet.address)
   const picker = usePickerBeneficiaries()
   const checks = useRecipientChecks(rows)
   const writes = usePaymentWrite({
@@ -86,6 +102,7 @@ export function SeveralPayment({
     onSpent: () => {
       setRows([])
       setAmountText('')
+      setReference('')
     },
     wallet,
   })
@@ -94,7 +111,7 @@ export function SeveralPayment({
   const locked = writes.staging || writes.submitting
 
   const decimals = reads.decimals.data ?? null
-  const field = readAmountField(amountText, decimals)
+  const field = readPaymentAmount(amountText, decimals)
   const amount = field.units === '' ? null : BigInt(field.units)
   const amounts =
     amount === null || decimals === null
@@ -110,7 +127,8 @@ export function SeveralPayment({
     reads.rule.data?.enabled === true ? reads.rule.data.maxSingleTransfer : null
   const above = amounts && limit !== null ? rowsAboveLimit(amounts, limit) : []
   const balance = availableBalance(reads.holding)
-  const gate = payGate({
+  const referenceIssue = isCreator ? referenceProblem(reference) : null
+  const paymentGate = payGate({
     kind: 'split',
     mode,
     walletAddress: wallet.address,
@@ -125,29 +143,44 @@ export function SeveralPayment({
     amountText,
     holding: reads.holding,
   })
+  const gate = withFieldProblem(
+    paymentGate,
+    referenceIssue ? { field: 'reference', reason: referenceIssue } : null
+  )
   const securityHref = treasuryHref(smartAccountId, 'security')
+  const warning = monthCoverWarning({
+    amount: total,
+    asset: token.contractId,
+    balance: balance.kind === 'known' ? balance.units : null,
+    now: new Date(),
+    symbol: token.symbol,
+    upcoming: upcoming.status === 'success' ? upcoming.data : null,
+  })
 
   function pay() {
     if (!gate.ok || !amounts || decimals === null) return
-    writes.stage({
-      kind: 'split',
-      asset: token.contractId,
-      unit: { decimals, symbol: token.symbol },
-      recipients: rows.map((beneficiary, index) => ({
-        beneficiary,
-        amount: amounts[index] ?? 0n,
-      })),
-    })
+    writes.stage(
+      {
+        kind: 'split',
+        asset: token.contractId,
+        unit: { decimals, symbol: token.symbol },
+        recipients: rows.map((beneficiary, index) => ({
+          beneficiary,
+          amount: amounts[index] ?? 0n,
+        })),
+      },
+      referenceToSend(reference, isCreator)
+    )
   }
 
   return (
-    <div className="grid items-stretch gap-5 xl:grid-cols-[minmax(0,1fr)_360px]">
+    <div className={cn(PAYMENT_ROW, 'items-start')}>
       <section
         aria-labelledby="payment-details"
-        className={cn(cardClass, 'gap-5')}
+        className={cn(cardClass, DETAILS_SHARE, 'gap-5')}
       >
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="m-0 text-base font-semibold" id="payment-details">
+          <h2 className="m-0 text-[15px] font-semibold" id="payment-details">
             Details
           </h2>
           <SegmentedControl
@@ -159,42 +192,45 @@ export function SeveralPayment({
           />
         </div>
 
-        <TokenField
-          contracts={contracts}
-          disabled={locked}
-          onChange={setToken}
-          per="beneficiary"
-          securityHref={securityHref}
-          source={reads.source}
-          tokens={tokens}
-          value={token}
-        />
+        <div className={FIELD_PAIR}>
+          <TokenField
+            contracts={contracts}
+            disabled={locked}
+            onChange={setToken}
+            per="beneficiary"
+            securityHref={securityHref}
+            source={reads.source}
+            tokens={tokens}
+            value={token}
+          />
 
-        <AmountField
-          disabled={locked}
-          helper={
-            mode === 'split'
-              ? 'Split equally between the beneficiaries'
-              : 'Each beneficiary receives this amount'
-          }
-          label={mode === 'split' ? 'Total amount' : 'Amount per beneficiary'}
-          onTextChange={setAmountText}
-          problem={
-            amountText.trim() !== '' && !gate.ok && gate.field === 'amount'
-              ? gate.reason
-              : null
-          }
-          symbol={token.symbol}
-          text={amountText}
-        />
+          <AmountField
+            decimals={decimals}
+            disabled={locked}
+            helper={
+              mode === 'split'
+                ? 'Split equally between the beneficiaries'
+                : 'Each beneficiary receives this amount'
+            }
+            label={mode === 'split' ? 'Total amount' : 'Amount per beneficiary'}
+            onTextChange={setAmountText}
+            problem={
+              amountText.trim() !== '' && !gate.ok && gate.field === 'amount'
+                ? gate.reason
+                : null
+            }
+            symbol={token.symbol}
+            text={amountText}
+          />
+        </div>
 
-        <div className="grid gap-1.5">
-          <span className="text-sm font-medium" id={listLabelId}>
+        <div className="grid gap-2">
+          <span className="text-[13px] font-medium" id={listLabelId}>
             Beneficiaries
           </span>
           <ul
             aria-labelledby={listLabelId}
-            className="border-border divide-muted m-0 flex list-none flex-col divide-y rounded-lg border p-0"
+            className="border-border divide-muted m-0 flex list-none flex-col divide-y rounded-xl border p-0"
           >
             {rows.map((row, index) => {
               const label = beneficiaryLabel(row)
@@ -206,7 +242,7 @@ export function SeveralPayment({
               const rowAmount = amounts?.[index]
               return (
                 <li
-                  className="flex items-center gap-3 px-3 py-2.5"
+                  className="flex items-center gap-3 px-3.5 py-2.5"
                   key={row.address}
                 >
                   <span className="flex min-w-0 flex-1 flex-col">
@@ -267,12 +303,15 @@ export function SeveralPayment({
             {rows.length < MAX_BENEFICIARIES ? (
               <li>
                 <button
-                  className="text-info hover:bg-background focus-visible:ring-ring flex w-full items-center gap-2 rounded-lg px-3 py-3 text-sm font-medium focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset disabled:cursor-not-allowed disabled:opacity-60"
+                  className={cn(
+                    'text-info hover:bg-background focus-visible:ring-ring flex w-full items-center gap-2 rounded-b-[11px] p-3.5 text-sm font-medium focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset disabled:cursor-not-allowed disabled:opacity-60',
+                    rows.length === 0 && 'rounded-t-[11px]'
+                  )}
                   disabled={locked}
                   onClick={() => setAdding(true)}
                   type="button"
                 >
-                  <Plus aria-hidden size={16} strokeWidth={2.2} />
+                  <Plus aria-hidden size={15} strokeWidth={2.2} />
                   Add a beneficiary
                 </button>
               </li>
@@ -292,6 +331,15 @@ export function SeveralPayment({
                   : null}
           </FieldHelper>
         </div>
+
+        {isCreator ? (
+          <ReferenceField
+            disabled={locked}
+            onChange={setReference}
+            showHelper={false}
+            value={reference}
+          />
+        ) : null}
       </section>
 
       <PaymentSummary
@@ -304,6 +352,7 @@ export function SeveralPayment({
         }
         amountLabel="You send in total"
         cancelHref={treasuryHref(smartAccountId, 'overview')}
+        className={SUMMARY_SHARE}
         connected={wallet.address !== null}
         gate={gate}
         onPay={pay}
@@ -317,7 +366,6 @@ export function SeveralPayment({
                   amounts,
                   count: rows.length,
                   decimals,
-                  symbol: token.symbol,
                 })
               )}
             </SummaryRow>
@@ -335,6 +383,7 @@ export function SeveralPayment({
         securityHref={securityHref}
         staging={writes.staging}
         submitting={writes.submitting}
+        warning={warning}
       />
 
       <AddBeneficiariesDialog

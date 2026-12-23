@@ -16,6 +16,7 @@ import {
 } from '@/features/members/members-state'
 import type { LedgerRead } from '@/features/members/members-state'
 import { useGuardianEntries } from '@/features/members/queries'
+import { postChanges } from '@/features/records/records-client'
 import { FreezeDialog } from '@/features/security/emergency-dialog'
 import { LimitDialog } from '@/features/security/limit-dialog'
 import {
@@ -429,6 +430,7 @@ export function SecurityPage() {
     contracts,
     currentVersion: snapshotQuery.data?.policyVersion ?? 1,
     wallet,
+    record: (txHash) => postChanges(smartAccountId, txHash),
   })
   const [step, setStep] = useState<Step | null>(null)
   const [editing, setEditing] = useState<Token | null>(null)
@@ -1175,6 +1177,7 @@ export function SecurityPage() {
         retentionLedgers={revoking?.retentionLedgers}
         smartAccountId={smartAccountId}
         walletAddress={wallet.address}
+        walletName={wallet.walletName}
       />
 
       <WriteConfirmDialog

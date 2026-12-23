@@ -11,7 +11,13 @@ import type { NetworkConfig } from 'sta-sdk'
 
 import { STELLAR_CONFIG, toNetworkConfig } from '@/config'
 import { errorMessage } from '@/lib/errorMessage'
-import { truncateAddress } from '@/lib/format'
+import { describeSimulationFailure, truncateAddress } from '@/lib/format'
+import {
+  childPastGrace,
+  plannedReleaseAt,
+  recordRelayerOutcome,
+} from '@/lib/payments/relayerRecords'
+import type { RelayerOutcome } from '@/lib/payments/relayerRecords'
 import { sendRelayerAlert } from '@/lib/relayer/alerts'
 import { readExecutorBalanceXlm } from '@/lib/relayer/executorBalance'
 import {
@@ -68,7 +74,7 @@ function intentIdBytes(hex: string): Buffer {
   return bytes
 }
 
-function getExecutorKeypair() {
+export function getExecutorKeypair() {
   const secret = process.env.RELAYER_EXECUTOR_SECRET
   if (!secret) {
     throw new RelayerConfigError('RELAYER_EXECUTOR_SECRET is not configured.')
@@ -273,6 +279,34 @@ async function updateForChild(
 }
 
 /**
+ * Tells the payment records what a job update just did, after the update
+ * and never inside its callback. `recordRelayerOutcome` catches its own
+ * failures, so the job's outcome is the update's, whatever happens there.
+ */
+async function thenRecord<T>(update: Promise<T>, outcome: RelayerOutcome) {
+  const result = await update
+  await recordRelayerOutcome(outcome)
+  return result
+}
+
+function paidOutcome(
+  job: RelayerJobRecord,
+  txHash: string,
+  result: rpc.Api.GetSuccessfulTransactionResponse
+): RelayerOutcome {
+  return {
+    type: 'child_paid',
+    job,
+    txHash,
+    ledger: result.ledger,
+    closedAt: new Date(result.createdAt * 1000),
+  }
+}
+
+/** How soon a child whose plan could not be read is tried again. */
+const PLAN_RETRY_MS = 60_000
+
+/**
  * Records one successful on-chain execution: the child sequence advances,
  * and the job is `executed` once the execution count meets the lower of the
  * local and (when known) on-chain limits, `ready` otherwise.
@@ -299,7 +333,10 @@ function recordExecution(
     )
     return {
       ...current,
-      status: executionCount >= limit ? 'executed' : 'ready',
+      // Past the last child the job is done, even when a child skipped
+      // past its grace window leaves the count short of the limit.
+      status:
+        executionCount >= limit || childSequence > limit ? 'executed' : 'ready',
       executionCount,
       childSequence,
       ...SUCCESS_FIELDS,
@@ -370,17 +407,23 @@ async function settleInterruptedSubmission(
       }))
       return null
     }
-    return recordExecution(
-      job,
-      txHash,
-      `Settled after an interrupted run. ${describeExecution(result)}`
+    return thenRecord(
+      recordExecution(
+        job,
+        txHash,
+        `Settled after an interrupted run. ${describeExecution(result)}`
+      ),
+      paidOutcome(job, txHash, result)
     )
   }
   if (result.status === 'FAILED') {
-    return recordFailedExecution(
-      job,
-      txHash,
-      'Executor transaction failed on-chain (settled after an interrupted run). Child sequence was not advanced.'
+    return thenRecord(
+      recordFailedExecution(
+        job,
+        txHash,
+        'Executor transaction failed on-chain (settled after an interrupted run). Child sequence was not advanced.'
+      ),
+      { type: 'child_failed', job, txHash, detail: 'Refused on chain.' }
     )
   }
   return null
@@ -407,6 +450,31 @@ function waitForDueLedger(
     note: `Child ${current.childSequence} is due at ledger ${nextDueLedger} (latest ledger ${latestLedger}).`,
     txHash: undefined,
   }))
+}
+
+/** The RPC refusing a transaction for its sequence number. */
+function isBadSequence(sent: rpc.Api.SendTransactionResponse) {
+  return (
+    sent.status === 'ERROR' &&
+    sent.errorResult?.result().switch().name === 'txBadSeq'
+  )
+}
+
+/**
+ * The claim handed back after the payment could not be prepared. A
+ * contract refusal in simulation is this child's outcome, told in plain
+ * words. Anything else (an RPC hiccup, an unreadable answer) never got to
+ * the payment: the job backs off, the records show nothing.
+ */
+function releasePreparation(job: RelayerJobRecord, error: unknown) {
+  const simulation = describeSimulationFailure(errorMessage(error))
+  if (!simulation.rejectedByContract) return releaseClaim(job, error)
+  return thenRecord(releaseClaim(job, error), {
+    type: 'child_failed',
+    job,
+    txHash: null,
+    detail: simulation.detail,
+  })
 }
 
 /**
@@ -465,6 +533,15 @@ export async function executeRelayerJob(job: RelayerJobRecord) {
       note: 'Execution limit reached.',
     }))
   }
+  // Every child was paid or skipped past its grace window: none is left,
+  // whatever the count says.
+  if (job.childSequence > job.maxExecutions) {
+    return updateForChild(job, (current) => ({
+      ...current,
+      status: 'executed',
+      note: 'No child left to pay.',
+    }))
+  }
   if (latestLedger.sequence < job.startLedger) {
     return updateRelayerJob(job.smartAccountId, job.intentId, (current) => ({
       ...current,
@@ -473,11 +550,14 @@ export async function executeRelayerJob(job: RelayerJobRecord) {
     }))
   }
   if (latestLedger.sequence > job.endLedger) {
-    return updateRelayerJob(job.smartAccountId, job.intentId, (current) => ({
-      ...current,
-      status: 'blocked',
-      note: 'Execution window expired.',
-    }))
+    return thenRecord(
+      updateRelayerJob(job.smartAccountId, job.intentId, (current) => ({
+        ...current,
+        status: 'blocked',
+        note: 'Execution window expired.',
+      })),
+      { type: 'window_closed', job }
+    )
   }
   // The stored due ledger spares a chain read. It is only a shortcut: the
   // due ledger is recomputed from the chain's own interval below, before
@@ -494,15 +574,18 @@ export async function executeRelayerJob(job: RelayerJobRecord) {
   const intentState = await readIntentState(net, sourceAddress, job)
 
   if (intentState.cancelled) {
-    return updateRelayerJob(job.smartAccountId, job.intentId, (current) => ({
-      ...current,
-      status: 'blocked',
-      executionCount: intentState.executionCount,
-      note: 'Scheduled intent is cancelled on-chain.',
-    }))
+    return thenRecord(
+      updateRelayerJob(job.smartAccountId, job.intentId, (current) => ({
+        ...current,
+        status: 'blocked',
+        executionCount: intentState.executionCount,
+        note: CANCELLED_ON_CHAIN,
+      })),
+      { type: 'cancelled', job }
+    )
   }
   if (intentState.childExecuted) {
-    return updateForChild(job, (current) => ({
+    const advanced = updateForChild(job, (current) => ({
       ...current,
       childSequence: current.childSequence + 1,
       intervalLedgers: intentState.intervalLedgers,
@@ -518,11 +601,14 @@ export async function executeRelayerJob(job: RelayerJobRecord) {
       ...SUCCESS_FIELDS,
       status:
         intentState.executionCount >=
-        Math.min(current.maxExecutions, intentState.maxExecutions)
+          Math.min(current.maxExecutions, intentState.maxExecutions) ||
+        current.childSequence + 1 >
+          Math.min(current.maxExecutions, intentState.maxExecutions)
           ? 'executed'
           : 'ready',
       note: 'Child sequence was already consumed on-chain; local relayer state was advanced.',
     }))
+    return thenRecord(advanced, { type: 'child_paid', job, txHash: null })
   }
 
   // The chain's interval decides, not the row: a row queued before the
@@ -542,11 +628,48 @@ export async function executeRelayerJob(job: RelayerJobRecord) {
     )
   }
 
+  // A schedule made on the calendar pays each child within 7 days of its
+  // planned 00:00 New York; its chain window, projected at the fastest
+  // close time, can stay open months longer. Past that grace the child is
+  // not paid: the job moves to the next child (the registry pays children
+  // in any order) and the records show it missed.
+  //
+  // Due on chain, but a schedule made on the calendar pays each child at
+  // its planned 00:00 New York, which the chain's due ledger precedes. Held,
+  // not failed: the scheduled run skips the job until `nextAttemptAt`, and
+  // `plannedReleaseAt` never holds past the window.
+  //
+  // When the plan cannot be read, the child is neither paid nor skipped on
+  // a guess: it is tried again shortly.
+  let pastGrace = false
+  let holdUntil: Date | null = null
+  let planUnreadable = false
+  try {
+    pastGrace = await childPastGrace(job)
+    holdUntil = pastGrace
+      ? null
+      : await plannedReleaseAt(job, latestLedger.sequence)
+  } catch (error) {
+    console.warn(
+      `Could not read the plan of intent ${job.intentId}; child ${job.childSequence} is tried again shortly.`,
+      error
+    )
+    planUnreadable = true
+  }
+  const executionCount = Math.max(
+    job.executionCount,
+    intentState.executionCount
+  )
+  const lastChild =
+    job.childSequence >= Math.min(job.maxExecutions, intentState.maxExecutions)
+
   // The claim. Everything above worked from the job as this run read it;
   // another run may have claimed it since. The condition is decided on the
   // store's current state at the moment of the write, so of two runs that
   // got this far, exactly one goes on to submit -- the other returns the
-  // job as the winner left it.
+  // job as the winner left it. A skip past the grace window and a hold are
+  // decided in the same write, so neither can revive a job cancelled or
+  // blocked meanwhile, nor touch a child another run has in flight.
   //
   // It clears `txHash`: from here on the job's hash can only be this
   // child's own submission, so no later run can settle an earlier child's
@@ -554,21 +677,70 @@ export async function executeRelayerJob(job: RelayerJobRecord) {
   const claim = await tryUpdateRelayerJob(
     job.smartAccountId,
     job.intentId,
-    (current) =>
-      isTerminalRelayerJob(current) ||
-      isRelayerJobInFlight(current) ||
-      current.childSequence !== job.childSequence
-        ? null
-        : {
-            ...current,
-            status: 'executing',
-            note: 'Submitting executor-signed scheduled payment.',
-            txHash: undefined,
-            intervalLedgers: intentState.intervalLedgers,
-            nextDueLedger,
-          }
+    (current): RelayerJobRecord | null => {
+      if (
+        isTerminalRelayerJob(current) ||
+        isRelayerJobInFlight(current) ||
+        current.childSequence !== job.childSequence
+      ) {
+        return null
+      }
+      if (pastGrace) {
+        return {
+          ...current,
+          ...SUCCESS_FIELDS,
+          status: lastChild ? 'blocked' : 'ready',
+          txHash: undefined,
+          childSequence: current.childSequence + 1,
+          intervalLedgers: intentState.intervalLedgers,
+          nextDueLedger: dueLedgerFor(
+            current.startLedger,
+            intentState.intervalLedgers,
+            current.childSequence + 1
+          ),
+          executionCount,
+          note: `Child ${current.childSequence} passed its 7-day grace window and was not paid.`,
+        }
+      }
+      if (planUnreadable) {
+        return {
+          ...current,
+          status: 'ready',
+          intervalLedgers: intentState.intervalLedgers,
+          nextDueLedger,
+          nextAttemptAt: new Date(Date.now() + PLAN_RETRY_MS).toISOString(),
+          note: `Could not read the plan of child ${current.childSequence}; tried again shortly.`,
+        }
+      }
+      if (holdUntil) {
+        return {
+          ...current,
+          status: 'ready',
+          intervalLedgers: intentState.intervalLedgers,
+          nextDueLedger,
+          nextAttemptAt: holdUntil.toISOString(),
+          note: `Child ${current.childSequence} is planned for ${holdUntil.toISOString()}; held until then.`,
+        }
+      }
+      return {
+        ...current,
+        status: 'executing',
+        note: 'Submitting executor-signed scheduled payment.',
+        txHash: undefined,
+        intervalLedgers: intentState.intervalLedgers,
+        nextDueLedger,
+      }
+    }
   )
   if (!claim.applied) return claim.job
+  if (pastGrace) {
+    await recordRelayerOutcome({
+      type: 'child_missed',
+      job: { ...job, executionCount },
+    })
+    return claim.job
+  }
+  if (holdUntil || planUnreadable) return claim.job
 
   // execute_scheduled_payment has no require_auth() of its own -- it is
   // deliberately permissionless. The only real authorization check in the
@@ -578,30 +750,67 @@ export async function executeRelayerJob(job: RelayerJobRecord) {
   // (see buildExecutorAuthEntry there) -- an envelope signature alone covers
   // only a root-level require_auth(). It also bids the market inclusion fee;
   // BASE_FEE is what mainnet refused with txInsufficientFee.
-  let prepared: Awaited<ReturnType<typeof prepareRelayerExecution>>
-  try {
-    prepared = await prepareRelayerExecution({
-      net,
-      intentId: intentIdBytes(job.intentId),
-      childSequence: job.childSequence,
-      executorAddress: sourceAddress,
-      sign: executor,
-    })
-    prepared.sign(executor)
-  } catch (error) {
-    return releaseClaim(job, error)
+  const prepareAndSend = async () => {
+    let prepared: Awaited<ReturnType<typeof prepareRelayerExecution>>
+    try {
+      prepared = await prepareRelayerExecution({
+        net,
+        intentId: intentIdBytes(job.intentId),
+        childSequence: job.childSequence,
+        executorAddress: sourceAddress,
+        sign: executor,
+      })
+      prepared.sign(executor)
+    } catch (error) {
+      return {
+        kind: 'released' as const,
+        job: await releasePreparation(job, error),
+      }
+    }
+    return {
+      kind: 'sent' as const,
+      sent: await server.sendTransaction(prepared),
+    }
   }
-  const sent = await server.sendTransaction(prepared)
+
+  // Another transaction from the executor account (a TTL extension, a
+  // parallel run) can take the sequence number between the preparation
+  // and the send: the RPC answers txBadSeq, and nothing was sent. Prepared
+  // again once, with a fresh sequence; a second one hands the job back to
+  // the next run, counting no failure and recording nothing.
+  let attempt = await prepareAndSend()
+  if (attempt.kind === 'sent' && isBadSequence(attempt.sent)) {
+    attempt = await prepareAndSend()
+    if (attempt.kind === 'sent' && isBadSequence(attempt.sent)) {
+      return updateForChild(job, (current) => ({
+        ...current,
+        status: 'ready',
+        txHash: undefined,
+        note: "The executor account's sequence moved twice during submission; tried again next run.",
+      }))
+    }
+  }
+  if (attempt.kind === 'released') return attempt.job
+  const { sent } = attempt
 
   if (sent.status === 'ERROR') {
     const now = Date.now()
-    return updateForChild(job, (current) => ({
-      ...current,
-      status: 'failed',
-      note: 'RPC rejected the executor transaction.',
-      txHash: sent.hash,
-      ...failureFields(current, now),
-    }))
+    return thenRecord(
+      updateForChild(job, (current) => ({
+        ...current,
+        status: 'failed',
+        note: 'RPC rejected the executor transaction.',
+        txHash: sent.hash,
+        ...failureFields(current, now),
+      })),
+      // Refused before inclusion: no transaction on chain to point to.
+      {
+        type: 'child_failed',
+        job,
+        txHash: null,
+        detail: 'RPC rejected the executor transaction.',
+      }
+    )
   }
   if (sent.status === 'TRY_AGAIN_LATER') {
     return updateForChild(job, (current) => ({
@@ -633,18 +842,29 @@ export async function executeRelayerJob(job: RelayerJobRecord) {
     await new Promise((resolve) => setTimeout(resolve, 1500))
     const result = await server.getTransaction(sent.hash)
     if (result.status === 'SUCCESS') {
-      return recordExecution(
-        job,
-        sent.hash,
-        describeExecution(result),
-        intentState.maxExecutions
+      return thenRecord(
+        recordExecution(
+          job,
+          sent.hash,
+          describeExecution(result),
+          intentState.maxExecutions
+        ),
+        paidOutcome(job, sent.hash, result)
       )
     }
     if (result.status === 'FAILED') {
-      return recordFailedExecution(
-        job,
-        sent.hash,
-        'Executor transaction failed on-chain. Child sequence was not advanced.'
+      return thenRecord(
+        recordFailedExecution(
+          job,
+          sent.hash,
+          'Executor transaction failed on-chain. Child sequence was not advanced.'
+        ),
+        {
+          type: 'child_failed',
+          job,
+          txHash: sent.hash,
+          detail: 'Refused on chain.',
+        }
       )
     }
   }
@@ -671,7 +891,8 @@ export async function executeRelayerJobById(
 /**
  * Records a failure that escaped `executeRelayerJob` (an unregistered
  * treasury, an RPC read that threw), so the job backs off instead of heading
- * the next run's queue again.
+ * the next run's queue again. Nothing tried to pay, so the payment records
+ * show nothing.
  *
  * An `executing` job is left exactly as it is: it may hold a submitted
  * transaction's hash, which only the settle path may resolve once its lease
@@ -747,7 +968,7 @@ export type RunDueRelayerJobsOptions = {
  * Declines (returns the job as stored) if another run got to it first.
  */
 async function closeExpiredJob(job: RelayerJobRecord) {
-  const { job: current } = await tryUpdateRelayerJob(
+  const { job: current, applied } = await tryUpdateRelayerJob(
     job.smartAccountId,
     job.intentId,
     (current) =>
@@ -755,7 +976,34 @@ async function closeExpiredJob(job: RelayerJobRecord) {
         ? null
         : { ...current, status: 'blocked', note: 'Execution window expired.' }
   )
+  if (applied)
+    await recordRelayerOutcome({ type: 'window_closed', job: current })
   return current
+}
+
+const CANCELLED_ON_CHAIN = 'Scheduled intent is cancelled on-chain.'
+
+/**
+ * Blocks a job as soon as its intent's cancellation is verified on chain
+ * (the payment records' cancel route), rather than at the relayer's next
+ * on-chain read. Declines a job in flight -- the run holding it settles it
+ * -- or already terminal, as `closeExpiredJob` does. A schedule that was
+ * never queued has no job: null.
+ */
+export async function blockCancelledRelayerJob(
+  smartAccountId: string,
+  intentId: string
+) {
+  if (!(await getRelayerJob(smartAccountId, intentId))) return null
+  const { job } = await tryUpdateRelayerJob(
+    smartAccountId,
+    intentId,
+    (current) =>
+      isTerminalRelayerJob(current) || current.status === 'executing'
+        ? null
+        : { ...current, status: 'blocked', note: CANCELLED_ON_CHAIN }
+  )
+  return job
 }
 
 /**

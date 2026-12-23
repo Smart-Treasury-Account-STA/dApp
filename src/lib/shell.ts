@@ -24,21 +24,57 @@ const SUB_PAGES: ReadonlySet<string> = new Set([
   'security',
 ])
 
+/** The pages below Overview: the sidebar keeps Overview active, the
+ * breadcrumb adds the page (`… / Overview / Upcoming payments`). */
+export type OverviewSubPage = 'upcoming' | 'activity'
+
+export const OVERVIEW_SUBPAGE_LABEL: Record<OverviewSubPage, string> = {
+  upcoming: 'Upcoming payments',
+  activity: 'Activity',
+}
+
+const OVERVIEW_SUBPAGES: readonly OverviewSubPage[] = ['upcoming', 'activity']
+
+function treasurySection(pathname: string | null) {
+  if (!pathname) return null
+  const segments = pathname.split('/').filter(Boolean)
+  if (segments[0] !== 'treasuries' || segments.length < 2) return null
+  return { section: segments[2] }
+}
+
+/** Which page below Overview `pathname` shows, or null. */
+export function overviewSubPageFromPath(
+  pathname: string | null
+): OverviewSubPage | null {
+  const section = treasurySection(pathname)?.section
+  return OVERVIEW_SUBPAGES.find((sub) => sub === section) ?? null
+}
+
+/** The route of a page below Overview. */
+export function overviewSubPageHref(
+  smartAccountId: string,
+  sub: OverviewSubPage
+) {
+  return `/treasuries/${smartAccountId}/${sub}`
+}
+
 /**
  * Which treasury page `pathname` shows, or null when it is not one.
  *
  * Takes the pathname as `usePathname()` returns it: without the `/app`
- * base path. The treasury root is Overview; anything below a section
- * (`/security/…`) still belongs to that section.
+ * base path. The treasury root is Overview, and so are the pages below
+ * it (Upcoming, Activity); anything below a section (`/security/…`) still
+ * belongs to that section.
  */
 export function treasuryPageFromPath(
   pathname: string | null
 ): TreasuryPage | null {
-  if (!pathname) return null
-  const segments = pathname.split('/').filter(Boolean)
-  if (segments[0] !== 'treasuries' || segments.length < 2) return null
-  const section = segments[2]
-  if (section === undefined) return 'overview'
+  const found = treasurySection(pathname)
+  if (!found) return null
+  const { section } = found
+  if (section === undefined || overviewSubPageFromPath(pathname) !== null) {
+    return 'overview'
+  }
   return SUB_PAGES.has(section) ? (section as TreasuryPage) : null
 }
 

@@ -22,6 +22,7 @@ import {
   revocableIntents,
   revokeDescription,
   revokeProgress,
+  revokeSignInNote,
   revokeStep,
   revokeView,
   runRevocations,
@@ -1059,6 +1060,48 @@ describe('revokeDescription', () => {
     ],
   ])('words %i schedules', (count, text) => {
     expect(revokeDescription(count)).toBe(text)
+  })
+})
+
+describe('revokeSignInNote', () => {
+  const NOTE =
+    'Before the first approval, your wallet asks you to sign in once, so each cancellation is recorded. Signing in sends no transaction.'
+
+  it('says a sign-in comes first when one will be asked', () => {
+    expect(
+      revokeSignInNote({
+        sessionActive: false,
+        sessionAvailable: true,
+        canSignIn: true,
+      })
+    ).toBe(NOTE)
+  })
+
+  it('says nothing when the wallet is already signed in', () => {
+    expect(
+      revokeSignInNote({
+        sessionActive: true,
+        sessionAvailable: true,
+        canSignIn: true,
+      })
+    ).toBeNull()
+  })
+
+  it('says nothing when no sign-in can be asked', () => {
+    expect(
+      revokeSignInNote({
+        sessionActive: false,
+        sessionAvailable: false,
+        canSignIn: true,
+      })
+    ).toBeNull()
+    expect(
+      revokeSignInNote({
+        sessionActive: false,
+        sessionAvailable: true,
+        canSignIn: false,
+      })
+    ).toBeNull()
   })
 })
 

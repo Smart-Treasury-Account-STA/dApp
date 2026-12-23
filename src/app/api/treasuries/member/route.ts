@@ -14,7 +14,7 @@ export const dynamic = 'force-dynamic'
  * treasury on chain before it lists it.
  */
 export async function GET(request: Request) {
-  const subject = readRelayerSessionSubject(request)
+  const subject = await readRelayerSessionSubject(request)
   if (subject === null) {
     return NextResponse.json(
       { error: 'Sign in with your wallet first.' },

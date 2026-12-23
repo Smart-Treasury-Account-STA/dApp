@@ -29,6 +29,12 @@ import { RELAYER_SESSION_COOKIE } from '@/lib/relayer/session'
 vi.mock('@/lib/auth/treasuryAccess', () => ({
   mayQueueForTreasury: vi.fn(),
 }))
+// Session epochs (revocation) are tested with a real database in
+// `app/api/relayer/session/revocation.test.ts`; here every address is at 0.
+vi.mock('@/lib/relayer/sessionEpochs', () => ({
+  readSessionEpoch: vi.fn(async () => 0),
+  revokeSessions: vi.fn(async () => true),
+}))
 
 const SECRET = 'operator-token-under-test'
 const CANONICAL = 'smarttreasury.io'
@@ -293,7 +299,9 @@ describe('sign-in without a configured host', () => {
 
 describe('sign-out', () => {
   it('clears the session cookie on the path it was set on', async () => {
-    const response = await deleteSession()
+    const response = await deleteSession(
+      new Request(`${PROXIED}/app/api/relayer/session`, { method: 'DELETE' })
+    )
 
     expect(response.status).toBe(200)
     const header = response.headers.get('set-cookie') ?? ''
@@ -306,7 +314,9 @@ describe('sign-out', () => {
     // Leaving must never depend on the configuration signing in needs.
     vi.stubEnv('RELAYER_ADMIN_TOKEN', undefined)
 
-    const response = await deleteSession()
+    const response = await deleteSession(
+      new Request(`${PROXIED}/app/api/relayer/session`, { method: 'DELETE' })
+    )
 
     expect(response.status).toBe(200)
     expect(response.headers.get('set-cookie')).toMatch(/Max-Age=0/)

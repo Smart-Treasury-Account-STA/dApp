@@ -8,6 +8,19 @@ export const QSTASH_SIGNATURE_HEADER = 'upstash-signature'
 /** Who authorized a relayer run: the QStash schedule or a human operator. */
 export type RelayerTrigger = 'qstash' | 'operator'
 
+/** The env var holding the destination a route's QStash schedule calls. */
+export type QStashDestination =
+  'QSTASH_RELAYER_RUN_URL' | 'QSTASH_RELAYER_INDEX_URL'
+
+/**
+ * Destinations whose QStash deliveries are refused in production while the
+ * pin is unset. The run route's is not among them: it has always accepted
+ * any destination unpinned, and deployments may rely on that.
+ */
+const PIN_REQUIRED_IN_PRODUCTION: readonly QStashDestination[] = [
+  'QSTASH_RELAYER_INDEX_URL',
+]
+
 /**
  * Authorizes a `POST /api/relayer/run`, from either of its two callers.
  *
@@ -27,6 +40,11 @@ export type RelayerTrigger = 'qstash' | 'operator'
  * `rawBody` must be the body exactly as received (`await request.text()`),
  * never a re-serialized JSON object -- the signature commits to the bytes.
  *
+ * `destination` names that env var: the run route's by default, the
+ * indexer's (`POST /api/relayer/index`) for its own schedule, so a
+ * signature made for one route is refused by the other. The indexer's pin
+ * is required in production: unset, its QStash deliveries are refused.
+ *
  * The destination pin deliberately reads an env var rather than
  * `request.url`: in production the marketing site proxies `/app/*` to this
  * deployment, so the URL the function sees is not the URL the schedule was
@@ -34,7 +52,8 @@ export type RelayerTrigger = 'qstash' | 'operator'
  */
 export async function requireRelayerTrigger(
   request: Request,
-  rawBody: string
+  rawBody: string,
+  destination: QStashDestination = 'QSTASH_RELAYER_RUN_URL'
 ): Promise<RelayerTrigger> {
   const signature = request.headers.get(QSTASH_SIGNATURE_HEADER)
   if (!signature) {
@@ -57,7 +76,16 @@ export async function requireRelayerTrigger(
     // var: a production deployment must only trust the console's keys.
     devMode: false,
   })
-  const pinnedUrl = process.env.QSTASH_RELAYER_RUN_URL?.trim() || undefined
+  const pinnedUrl = process.env[destination]?.trim() || undefined
+  if (
+    !pinnedUrl &&
+    process.env.NODE_ENV === 'production' &&
+    PIN_REQUIRED_IN_PRODUCTION.includes(destination)
+  ) {
+    throw new Error(
+      `${destination} must be set in production before QStash can trigger this route.`
+    )
+  }
 
   const valid = await receiver
     .verify({

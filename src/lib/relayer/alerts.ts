@@ -23,6 +23,17 @@ export type RelayerAlert =
         note: string
       }[]
     }
+  | {
+      // The payment indexer's cursor for a treasury lags past half the
+      // RPC's event retention; `lost` when events already fell out of it.
+      kind: 'activity_index_lag'
+      latestLedger: number
+      treasuries: {
+        smartAccountId: string
+        cursor: number | null
+        lost: boolean
+      }[]
+    }
 
 export type AlertOutcome = 'logged' | 'sent' | 'throttled' | 'failed'
 

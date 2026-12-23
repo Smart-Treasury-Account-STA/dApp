@@ -5,12 +5,16 @@ import { verifyChallenge } from '@/lib/auth/challenge'
 import type { ChallengeVerdict } from '@/lib/auth/challenge'
 import { readSignInHost } from '@/lib/auth/signInHost'
 import { verifyWalletSignature } from '@/lib/auth/walletProof'
-import { readRelayerSessionSubject } from '@/lib/relayer/auth'
+import {
+  readRelayerSessionSubject,
+  revokeRelayerSessions,
+} from '@/lib/relayer/auth'
 import {
   RELAYER_SESSION_COOKIE,
   RELAYER_SESSION_TTL_SECONDS,
   createSessionValue,
 } from '@/lib/relayer/session'
+import { readSessionEpoch } from '@/lib/relayer/sessionEpochs'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -47,7 +51,7 @@ const REJECTIONS: Record<
  * Not a claim of authorization: the routes decide that per treasury.
  */
 export async function GET(request: Request) {
-  const subject = readRelayerSessionSubject(request)
+  const subject = await readRelayerSessionSubject(request)
   // Whether signing in can work at all here: the token keys the cookie's MAC
   // and the host is what the sign-in message names. Lets the UI explain a
   // deployment where sessions are impossible instead of failing the signature.
@@ -61,6 +65,9 @@ export async function GET(request: Request) {
  * holds the key for the address the challenge was issued to. The subject of
  * the resulting session is that address, which is what lets a later route
  * scope work to the treasuries the address may act on.
+ *
+ * The session lasts 7 days, or until the address signs out: the cookie
+ * carries the address's current session epoch, which signing out moves on.
  *
  * The message must name this deployment's sign-in host and network -- the
  * two things it told the person, beyond their own address. The host is
@@ -125,30 +132,56 @@ export async function POST(request: Request) {
   }
 
   const subject = verdict.address
+  let epoch: number
+  try {
+    epoch = await readSessionEpoch(subject)
+  } catch (error) {
+    // A session the server could not revoke is not opened.
+    console.error('Could not read the session epoch.', error)
+    return NextResponse.json(
+      { error: 'Could not open a session. Try again.' },
+      { status: 503 }
+    )
+  }
   const response = NextResponse.json({ ok: true, subject })
   response.cookies.set(
     RELAYER_SESSION_COOKIE,
-    createSessionValue(adminToken, subject),
+    createSessionValue(adminToken, subject, epoch),
     { ...COOKIE_OPTIONS, maxAge: RELAYER_SESSION_TTL_SECONDS }
   )
   return response
 }
 
 /**
- * Signs out: clears the session cookie. The console calls it when the wallet
- * disconnects.
+ * Signs out: ends every session of the cookie's address -- copies of the
+ * cookie taken from this browser included -- and clears the cookie. The
+ * console calls it when the wallet disconnects.
  *
- * Unauthenticated and independent of `RELAYER_ADMIN_TOKEN` on purpose:
- * clearing a cookie the caller holds grants nothing, and leaving must work
- * even where signing in is misconfigured.
+ * The address comes only from a cookie that is a live session: a revoked
+ * or forged one revokes nothing, so it cannot keep signing the address out
+ * of later sessions. Without one, this only clears the cookie, which grants
+ * nothing; leaving must work even where signing in is misconfigured.
  *
- * This ends the session in this browser only. The cookie is a stateless MAC,
- * so a copy taken before this call stays valid until it expires; revoking
- * that needs server-side state (a per-address session epoch), which this
- * route does not have.
+ * The cookie is cleared even when the revocation cannot be written, but the
+ * answer says so (503): copies would then stay valid until they expire.
  */
-export async function DELETE() {
-  const response = NextResponse.json({ ok: true })
+export async function DELETE(request: Request) {
+  let revoked = true
+  try {
+    await revokeRelayerSessions(request)
+  } catch (error) {
+    console.error('Could not revoke the sessions.', error)
+    revoked = false
+  }
+  const response = revoked
+    ? NextResponse.json({ ok: true })
+    : NextResponse.json(
+        {
+          error:
+            'Signed out in this browser, but other copies of this session could not be revoked. Sign in and out again to retry.',
+        },
+        { status: 503 }
+      )
   response.cookies.set(RELAYER_SESSION_COOKIE, '', {
     ...COOKIE_OPTIONS,
     maxAge: 0,

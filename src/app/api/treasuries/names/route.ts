@@ -12,7 +12,7 @@ export const dynamic = 'force-dynamic'
  * this cannot be asked about someone else's address.
  */
 export async function GET(request: Request) {
-  const subject = readRelayerSessionSubject(request)
+  const subject = await readRelayerSessionSubject(request)
   if (subject === null) {
     return NextResponse.json(
       { error: 'Sign in with your wallet first.' },

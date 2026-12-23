@@ -6,6 +6,8 @@ import type { ContextRule } from '@/types'
 import {
   memberRoles,
   offeredWalletsText,
+  overviewSubPageFromPath,
+  overviewSubPageHref,
   sessionActiveFor,
   themeToggle,
   treasuryHref,
@@ -61,6 +63,46 @@ describe('treasuryPageFromPath', () => {
     expect(treasuryPageFromPath(`/treasuries/${TREASURY}/settings`)).toBeNull()
     expect(treasuryPageFromPath(`/treasuries/${TREASURY}/advanced`)).toBeNull()
     expect(treasuryPageFromPath(null)).toBeNull()
+  })
+})
+
+describe('Overview sub-pages', () => {
+  it('keeps Upcoming and Activity under Overview in the sidebar', () => {
+    expect(treasuryPageFromPath(`/treasuries/${TREASURY}/upcoming`)).toBe(
+      'overview'
+    )
+    expect(treasuryPageFromPath(`/treasuries/${TREASURY}/activity`)).toBe(
+      'overview'
+    )
+  })
+
+  it('names the sub-page for the breadcrumb', () => {
+    expect(overviewSubPageFromPath(`/treasuries/${TREASURY}/upcoming`)).toBe(
+      'upcoming'
+    )
+    expect(overviewSubPageFromPath(`/treasuries/${TREASURY}/activity/`)).toBe(
+      'activity'
+    )
+  })
+
+  it('has no sub-page on Overview itself or another section', () => {
+    expect(overviewSubPageFromPath(`/treasuries/${TREASURY}`)).toBeNull()
+    expect(
+      overviewSubPageFromPath(`/treasuries/${TREASURY}/payments`)
+    ).toBeNull()
+    expect(overviewSubPageFromPath('/treasuries/upcoming')).toBeNull()
+    expect(overviewSubPageFromPath(null)).toBeNull()
+  })
+
+  it('links each sub-page below the treasury and round-trips', () => {
+    expect(overviewSubPageHref(TREASURY, 'upcoming')).toBe(
+      `/treasuries/${TREASURY}/upcoming`
+    )
+    for (const sub of ['upcoming', 'activity'] as const) {
+      expect(overviewSubPageFromPath(overviewSubPageHref(TREASURY, sub))).toBe(
+        sub
+      )
+    }
   })
 })
 

@@ -1,8 +1,22 @@
 import { Keypair } from '@stellar/stellar-sdk'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest'
 
+import {
+  childPastGrace,
+  plannedReleaseAt,
+  recordRelayerOutcome,
+} from '@/lib/payments/relayerRecords'
 import { sendRelayerAlert } from '@/lib/relayer/alerts'
 import {
+  blockCancelledRelayerJob,
   enqueueRelayerJob,
   executeRelayerJob,
   executeRelayerJobById,
@@ -106,6 +120,16 @@ vi.mock('@/lib/relayer/executorBalance', () => ({
   readExecutorBalanceXlm: vi.fn(),
 }))
 vi.mock('@/lib/relayer/alerts', () => ({ sendRelayerAlert: vi.fn() }))
+// The payment records observe the relayer; their own suite covers what they
+// write. Here: what the executor tells them, and that a hold is honoured.
+vi.mock('@/lib/payments/relayerRecords', () => ({
+  childPastGrace: vi.fn(),
+  plannedReleaseAt: vi.fn(),
+  recordRelayerOutcome: vi.fn(),
+}))
+const childPastGraceMock = vi.mocked(childPastGrace)
+const plannedReleaseAtMock = vi.mocked(plannedReleaseAt)
+const recordRelayerOutcomeMock = vi.mocked(recordRelayerOutcome)
 const readExecutorBalanceMock = vi.mocked(readExecutorBalanceXlm)
 const sendRelayerAlertMock = vi.mocked(sendRelayerAlert)
 const countActiveJobsMock = vi.mocked(countActiveRelayerJobsForTreasury)
@@ -214,6 +238,9 @@ beforeEach(() => {
   }
   // Every treasury in these tests is wired to this relayer's executor.
   readIntentRegistryExecutorMock.mockResolvedValue(EXECUTOR_PUBLIC_KEY)
+  plannedReleaseAtMock.mockResolvedValue(null)
+  childPastGraceMock.mockResolvedValue(false)
+  recordRelayerOutcomeMock.mockResolvedValue(undefined)
   readExecutorBalanceMock.mockResolvedValue(1000)
   sendRelayerAlertMock.mockResolvedValue('logged')
   serverMethods.getFeeStats.mockResolvedValue({
@@ -1459,6 +1486,34 @@ describe('runDueRelayerJobs — one job cannot stop or hog the run (F2)', () => 
     })
   })
 
+  it('records no failed child for a failure that escaped the job: nothing tried to pay', async () => {
+    getTreasuryMock.mockResolvedValue(null)
+    const broken = job({ smartAccountId: UNREGISTERED })
+    const stored = jobStore([broken])
+
+    await runDueRelayerJobs()
+
+    expect(stored(broken).status).toBe('failed')
+    expect(recordRelayerOutcomeMock).not.toHaveBeenCalled()
+  })
+
+  it('records nothing when a thrown failure leaves an executing job alone', async () => {
+    const executing = job({
+      status: 'executing',
+      updatedAt: new Date(NOW - 10 * MINUTE).toISOString(),
+    })
+    jobStore([executing])
+    serverMethods.getLatestLedger.mockRejectedValue(new Error('rpc down'))
+    // The run's own getLatestLedger succeeds first, then the job's fails.
+    serverMethods.getLatestLedger.mockResolvedValueOnce({ sequence: 150 })
+
+    await runDueRelayerJobs()
+
+    expect(recordRelayerOutcomeMock).not.toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'child_failed' })
+    )
+  })
+
   it('leaves a submitted job for the settle path when the run throws while polling', async () => {
     const submitted = job()
     const stored = jobStore([submitted])
@@ -1894,5 +1949,453 @@ describe("runDueRelayerJobs — a configuration error is the run's, not the jobs
 
     await expect(runDueRelayerJobs()).rejects.toBeInstanceOf(RelayerConfigError)
     expect(stored(queued)).toEqual(queued)
+  })
+})
+
+describe('executeRelayerJob — payment records (plan 0016)', () => {
+  beforeEach(() => {
+    serverMethods.getLatestLedger.mockResolvedValue({ sequence: 150 })
+    prepareRelayerExecutionMock.mockResolvedValue({ sign: vi.fn() })
+  })
+
+  function readyToPay() {
+    queueIntentReads(
+      { cancelled: false, execution_count: 0, max_executions: 5 },
+      false
+    )
+  }
+
+  it('holds a due child until its planned instant, without claiming or counting a failure', async () => {
+    readyToPay()
+    const instant = new Date('2027-01-11T05:00:00.000Z')
+    plannedReleaseAtMock.mockResolvedValue(instant)
+
+    const result = await executeRelayerJob(job())
+
+    expect(plannedReleaseAtMock).toHaveBeenCalledWith(
+      expect.objectContaining({ childSequence: 1 }),
+      150
+    )
+    expect(result).toMatchObject({
+      status: 'ready',
+      nextAttemptAt: instant.toISOString(),
+      consecutiveFailures: 0,
+    })
+    expect(prepareRelayerExecutionMock).not.toHaveBeenCalled()
+    expect(serverMethods.sendTransaction).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['its plan', () => plannedReleaseAtMock],
+    ['its grace window', () => childPastGraceMock],
+  ])(
+    'requeues a child shortly when %s cannot be read, without paying or counting a failure',
+    async (_what, timingMock) => {
+      readyToPay()
+      timingMock().mockRejectedValue(new Error('connection reset'))
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(Date.parse('2027-01-11T05:00:00.000Z'))
+
+      const result = await executeRelayerJob(job())
+
+      expect(result).toMatchObject({
+        status: 'ready',
+        childSequence: 1,
+        consecutiveFailures: 0,
+        nextAttemptAt: '2027-01-11T05:01:00.000Z',
+      })
+      expect(prepareRelayerExecutionMock).not.toHaveBeenCalled()
+      expect(serverMethods.sendTransaction).not.toHaveBeenCalled()
+      expect(recordRelayerOutcomeMock).not.toHaveBeenCalled()
+    }
+  )
+
+  it('does not pay a child past its grace window: it moves to the next child and records it missed', async () => {
+    readyToPay()
+    childPastGraceMock.mockResolvedValue(true)
+    storeHolds(job({ childSequence: 2 }))
+
+    const result = await executeRelayerJob(job({ childSequence: 2 }))
+
+    expect(childPastGraceMock).toHaveBeenCalledWith(
+      expect.objectContaining({ childSequence: 2 })
+    )
+    expect(result).toMatchObject({
+      status: 'ready',
+      childSequence: 3,
+      executionCount: 0,
+      consecutiveFailures: 0,
+    })
+    expect(prepareRelayerExecutionMock).not.toHaveBeenCalled()
+    expect(serverMethods.sendTransaction).not.toHaveBeenCalled()
+    expect(recordRelayerOutcomeMock).toHaveBeenCalledWith({
+      type: 'child_missed',
+      job: expect.objectContaining({ childSequence: 2, executionCount: 0 }),
+    })
+  })
+
+  it('closes the job when the child past its grace window is the last one', async () => {
+    readyToPay()
+    childPastGraceMock.mockResolvedValue(true)
+    storeHolds(job({ childSequence: 5 }))
+
+    const result = await executeRelayerJob(job({ childSequence: 5 }))
+
+    expect(result).toMatchObject({ status: 'blocked', childSequence: 6 })
+    expect(serverMethods.sendTransaction).not.toHaveBeenCalled()
+  })
+
+  it('leaves a run that claimed the same child in flight untouched, recording nothing', async () => {
+    readyToPay()
+    childPastGraceMock.mockResolvedValue(true)
+    const inFlight = job({
+      childSequence: 2,
+      status: 'executing',
+      txHash: TX_HASH,
+      updatedAt: new Date().toISOString(),
+    })
+    storeHolds(inFlight)
+
+    const result = await executeRelayerJob(
+      job({ childSequence: 2, status: 'ready' })
+    )
+
+    expect(result).toEqual(inFlight)
+    expect(recordRelayerOutcomeMock).not.toHaveBeenCalled()
+    expect(serverMethods.sendTransaction).not.toHaveBeenCalled()
+  })
+
+  it('does not revive a job cancelled meanwhile, by a skip or a hold, and records nothing', async () => {
+    const cancelled = job({
+      childSequence: 2,
+      status: 'blocked',
+      note: 'Scheduled intent is cancelled on-chain.',
+    })
+    storeHolds(cancelled)
+
+    readyToPay()
+    childPastGraceMock.mockResolvedValue(true)
+    expect(
+      await executeRelayerJob(job({ childSequence: 2, status: 'ready' }))
+    ).toEqual(cancelled)
+
+    readyToPay()
+    childPastGraceMock.mockResolvedValue(false)
+    plannedReleaseAtMock.mockResolvedValue(new Date('2027-01-11T05:00:00.000Z'))
+    expect(
+      await executeRelayerJob(job({ childSequence: 2, status: 'ready' }))
+    ).toEqual(cancelled)
+
+    expect(recordRelayerOutcomeMock).not.toHaveBeenCalled()
+  })
+
+  it('pays a child still inside its grace window', async () => {
+    readyToPay()
+    serverMethods.sendTransaction.mockResolvedValue({
+      status: 'ERROR',
+      hash: TX_HASH,
+    })
+
+    await executeRelayerJob(job())
+
+    expect(serverMethods.sendTransaction).toHaveBeenCalledTimes(1)
+  })
+
+  it('ends the job when it pays the last child after skipping an earlier one', async () => {
+    // Child 2 of 5 was skipped: four paid would be all there is.
+    queueIntentReads(
+      { cancelled: false, execution_count: 3, max_executions: 5 },
+      false
+    )
+    const last = job({ childSequence: 5, executionCount: 3, status: 'ready' })
+    storeHolds(last)
+    serverMethods.sendTransaction.mockResolvedValue({
+      status: 'PENDING',
+      hash: TX_HASH,
+    })
+    serverMethods.getTransaction.mockResolvedValue({
+      status: 'SUCCESS',
+      ledger: 151,
+      createdAt: 1_797_868_522,
+    })
+    vi.useFakeTimers()
+
+    const promise = executeRelayerJob(last)
+    await vi.advanceTimersByTimeAsync(1500)
+    const result = await promise
+
+    expect(result).toMatchObject({
+      status: 'executed',
+      childSequence: 6,
+      executionCount: 4,
+    })
+  })
+
+  it('ends the job, sending and recording nothing, once its child is past the last one', async () => {
+    const pastLast = job({
+      childSequence: 6,
+      executionCount: 4,
+      status: 'ready',
+    })
+    storeHolds(pastLast)
+
+    const result = await executeRelayerJob(pastLast)
+
+    expect(result.status).toBe('executed')
+    expect(readScheduledIntentMock).not.toHaveBeenCalled()
+    expect(serverMethods.sendTransaction).not.toHaveBeenCalled()
+    expect(recordRelayerOutcomeMock).not.toHaveBeenCalled()
+  })
+
+  it('ends the job when the child the chain already consumed was the last one after a skip', async () => {
+    queueIntentReads(
+      { cancelled: false, execution_count: 4, max_executions: 5 },
+      true
+    )
+    const last = job({ childSequence: 5, executionCount: 3, status: 'ready' })
+    storeHolds(last)
+
+    const result = await executeRelayerJob(last)
+
+    expect(result).toMatchObject({ status: 'executed', childSequence: 6 })
+  })
+
+  it('drops the hash of an earlier attempt when it skips a child', async () => {
+    readyToPay()
+    childPastGraceMock.mockResolvedValue(true)
+    storeHolds(job({ childSequence: 2, txHash: TX_HASH }))
+
+    const result = await executeRelayerJob(job({ childSequence: 2 }))
+
+    expect(result.txHash).toBeUndefined()
+  })
+
+  it('records a paid child under the child it paid, with its ledger and close time', async () => {
+    readyToPay()
+    serverMethods.sendTransaction.mockResolvedValue({
+      status: 'PENDING',
+      hash: TX_HASH,
+    })
+    serverMethods.getTransaction.mockResolvedValue({
+      status: 'SUCCESS',
+      ledger: 151,
+      createdAt: 1_797_868_522,
+    })
+    vi.useFakeTimers()
+
+    const promise = executeRelayerJob(job({ childSequence: 1 }))
+    await vi.advanceTimersByTimeAsync(1500)
+    const result = await promise
+
+    expect(result.childSequence).toBe(2)
+    expect(recordRelayerOutcomeMock).toHaveBeenCalledWith({
+      type: 'child_paid',
+      job: expect.objectContaining({ childSequence: 1 }),
+      txHash: TX_HASH,
+      ledger: 151,
+      closedAt: new Date(1_797_868_522 * 1000),
+    })
+  })
+
+  it('records a child refused on chain', async () => {
+    readyToPay()
+    serverMethods.sendTransaction.mockResolvedValue({
+      status: 'PENDING',
+      hash: TX_HASH,
+    })
+    serverMethods.getTransaction.mockResolvedValue({ status: 'FAILED' })
+    vi.useFakeTimers()
+
+    const promise = executeRelayerJob(job())
+    await vi.advanceTimersByTimeAsync(1500)
+    await promise
+
+    expect(recordRelayerOutcomeMock).toHaveBeenCalledWith({
+      type: 'child_failed',
+      job: expect.objectContaining({ childSequence: 1 }),
+      txHash: TX_HASH,
+      detail: 'Refused on chain.',
+    })
+  })
+
+  describe("when the executor account's sequence moved before the send", () => {
+    // Another transaction from the executor account (a TTL extension, a
+    // parallel run) landed between the preparation and the send. The
+    // result is the SDK's own XDR, decoded as the RPC client decodes it.
+    let badSequence: Record<string, unknown>
+    beforeAll(async () => {
+      const { xdr } = await vi.importActual<
+        typeof import('@stellar/stellar-sdk')
+      >('@stellar/stellar-sdk')
+      const result = new xdr.TransactionResult({
+        feeCharged: xdr.Int64.fromString('100'),
+        result: xdr.TransactionResultResult.txBadSeq(),
+        ext: new xdr.TransactionResultExt(0),
+      })
+      badSequence = {
+        status: 'ERROR',
+        hash: TX_HASH,
+        errorResult: xdr.TransactionResult.fromXDR(
+          result.toXDR('base64'),
+          'base64'
+        ),
+      }
+    })
+
+    it('prepares again with a fresh sequence and pays once', async () => {
+      readyToPay()
+      serverMethods.sendTransaction
+        .mockResolvedValueOnce(badSequence)
+        .mockResolvedValueOnce({ status: 'PENDING', hash: TX_HASH })
+      serverMethods.getTransaction.mockResolvedValue({
+        status: 'SUCCESS',
+        ledger: 151,
+        createdAt: 1_797_868_522,
+      })
+      vi.useFakeTimers()
+
+      const promise = executeRelayerJob(job())
+      await vi.advanceTimersByTimeAsync(1500)
+      const result = await promise
+
+      expect(prepareRelayerExecutionMock).toHaveBeenCalledTimes(2)
+      expect(serverMethods.sendTransaction).toHaveBeenCalledTimes(2)
+      expect(result.childSequence).toBe(2)
+      expect(recordRelayerOutcomeMock).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'child_paid', txHash: TX_HASH })
+      )
+      expect(recordRelayerOutcomeMock).not.toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'child_failed' })
+      )
+    })
+
+    it('hands the job back for the next run after a second one, counting and recording nothing', async () => {
+      readyToPay()
+      serverMethods.sendTransaction.mockResolvedValue(badSequence)
+
+      const result = await executeRelayerJob(job())
+
+      expect(serverMethods.sendTransaction).toHaveBeenCalledTimes(2)
+      expect(result).toMatchObject({
+        status: 'ready',
+        childSequence: 1,
+        consecutiveFailures: 0,
+      })
+      expect(result.txHash).toBeUndefined()
+      expect(recordRelayerOutcomeMock).not.toHaveBeenCalled()
+    })
+  })
+
+  it('records a child the contracts refused in simulation, in plain words and with no hash', async () => {
+    readyToPay()
+    prepareRelayerExecutionMock.mockRejectedValue(
+      new Error(
+        'HostError: Error(Contract, #10)\n\nEvent log (newest first): ...'
+      )
+    )
+
+    await executeRelayerJob(job())
+
+    expect(recordRelayerOutcomeMock).toHaveBeenCalledWith({
+      type: 'child_failed',
+      job: expect.objectContaining({ childSequence: 1 }),
+      txHash: null,
+      detail: "The treasury's balance of this asset is too low.",
+    })
+  })
+
+  it('records no failed child when preparing the payment failed short of a contract refusal', async () => {
+    readyToPay()
+    prepareRelayerExecutionMock.mockRejectedValue(new Error('socket hang up'))
+
+    const result = await executeRelayerJob(job())
+
+    expect(result.status).toBe('failed')
+    expect(serverMethods.sendTransaction).not.toHaveBeenCalled()
+    expect(recordRelayerOutcomeMock).not.toHaveBeenCalled()
+  })
+
+  it('records a child already paid on chain, with no hash', async () => {
+    queueIntentReads(
+      { cancelled: false, execution_count: 1, max_executions: 5 },
+      true
+    )
+
+    await executeRelayerJob(job())
+
+    expect(recordRelayerOutcomeMock).toHaveBeenCalledWith({
+      type: 'child_paid',
+      job: expect.objectContaining({ childSequence: 1 }),
+      txHash: null,
+    })
+  })
+
+  it('records a cancellation found on chain', async () => {
+    queueIntentReads(
+      { cancelled: true, execution_count: 0, max_executions: 5 },
+      false
+    )
+
+    await executeRelayerJob(job())
+
+    expect(recordRelayerOutcomeMock).toHaveBeenCalledWith({
+      type: 'cancelled',
+      job: expect.objectContaining({ intentId: INTENT_ID }),
+    })
+  })
+
+  it('records the window closing', async () => {
+    serverMethods.getLatestLedger.mockResolvedValue({ sequence: 999 })
+
+    await executeRelayerJob(job({ endLedger: 200, executionCount: 2 }))
+
+    expect(recordRelayerOutcomeMock).toHaveBeenCalledWith({
+      type: 'window_closed',
+      job: expect.objectContaining({ executionCount: 2 }),
+    })
+  })
+
+  it('records nothing before the window opens or while a child is not due', async () => {
+    serverMethods.getLatestLedger.mockResolvedValue({ sequence: 50 })
+    await executeRelayerJob(job({ startLedger: 100 }))
+    serverMethods.getLatestLedger.mockResolvedValue({ sequence: 150 })
+    await executeRelayerJob(job({ nextDueLedger: 160 }))
+
+    expect(recordRelayerOutcomeMock).not.toHaveBeenCalled()
+  })
+})
+
+describe('blockCancelledRelayerJob', () => {
+  it('blocks a waiting job at once', async () => {
+    getRelayerJobMock.mockResolvedValue(job({ status: 'ready' }))
+    storeHolds(job({ status: 'ready' }))
+
+    const result = await blockCancelledRelayerJob(SMART_ACCOUNT_ID, INTENT_ID)
+
+    expect(result).toMatchObject({
+      status: 'blocked',
+      note: 'Scheduled intent is cancelled on-chain.',
+    })
+  })
+
+  it.each(['executing', 'executed', 'blocked'] as const)(
+    'leaves a job that is %s as it is',
+    async (status) => {
+      getRelayerJobMock.mockResolvedValue(job({ status }))
+      storeHolds(job({ status, note: 'as before' }))
+
+      const result = await blockCancelledRelayerJob(SMART_ACCOUNT_ID, INTENT_ID)
+
+      expect(result).toMatchObject({ status, note: 'as before' })
+    }
+  )
+
+  it('is fine with a schedule that was never queued', async () => {
+    getRelayerJobMock.mockResolvedValue(null)
+
+    await expect(
+      blockCancelledRelayerJob(SMART_ACCOUNT_ID, INTENT_ID)
+    ).resolves.toBeNull()
+    expect(tryUpdateRelayerJobMock).not.toHaveBeenCalled()
   })
 })

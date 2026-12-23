@@ -8,17 +8,25 @@ import { NetworkBadge } from '@/components/shell/network-badge'
 import { ThemeToggle } from '@/components/shell/theme-toggle'
 import { WalletMenu } from '@/components/shell/wallet-menu'
 import { useTreasuryContext } from '@/features/treasury/treasury-context'
-import { TREASURY_PAGE_LABEL, treasuryLabel } from '@/lib/shell'
-import type { TreasuryPage } from '@/lib/shell'
+import {
+  OVERVIEW_SUBPAGE_LABEL,
+  TREASURY_PAGE_LABEL,
+  treasuryHref,
+  treasuryLabel,
+} from '@/lib/shell'
+import type { OverviewSubPage, TreasuryPage } from '@/lib/shell'
 import { cn } from '@/lib/utils'
 
 /** The treasury app's top bar: breadcrumbs on the left, the theme
- * switcher, the network and the wallet on the right. */
+ * switcher, the network and the wallet on the right. A page below
+ * Overview adds its own crumb, Overview then links back. */
 export function TreasuryHeader({
   page,
+  subPage = null,
   smartAccountId,
 }: {
   page: TreasuryPage | null
+  subPage?: OverviewSubPage | null
   smartAccountId: string
 }) {
   const { name } = useTreasuryContext()
@@ -46,8 +54,24 @@ export function TreasuryHeader({
             <span aria-hidden className="text-faint">
               /
             </span>
+            {subPage ? (
+              <Link href={treasuryHref(smartAccountId, page)}>
+                {TREASURY_PAGE_LABEL[page]}
+              </Link>
+            ) : (
+              <span aria-current="page" className="text-foreground font-medium">
+                {TREASURY_PAGE_LABEL[page]}
+              </span>
+            )}
+          </>
+        ) : null}
+        {page && subPage ? (
+          <>
+            <span aria-hidden className="text-faint">
+              /
+            </span>
             <span aria-current="page" className="text-foreground font-medium">
-              {TREASURY_PAGE_LABEL[page]}
+              {OVERVIEW_SUBPAGE_LABEL[subPage]}
             </span>
           </>
         ) : null}

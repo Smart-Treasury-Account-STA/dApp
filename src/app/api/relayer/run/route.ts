@@ -1,11 +1,10 @@
 import { NextResponse } from 'next/server'
 
-import { errorMessage } from '@/lib/errorMessage'
 import { runDueRelayerJobs } from '@/lib/relayer/executor'
 import {
-  RelayerConfigError,
-  relayerConfigErrorResponse,
-} from '@/lib/relayer/limits'
+  passFailureResponse,
+  triggerFailureResponse,
+} from '@/lib/relayer/passResponses'
 import { requireRelayerTrigger } from '@/lib/relayer/qstash'
 
 export const runtime = 'nodejs'
@@ -38,23 +37,19 @@ export const maxDuration = 300
  * or the database unreachable.
  */
 export async function POST(request: Request) {
+  let trigger: Awaited<ReturnType<typeof requireRelayerTrigger>>
   try {
     // Read the body before anything else: the QStash signature commits to
     // these exact bytes, and a request body can only be consumed once.
     const rawBody = await request.text()
-    const trigger = await requireRelayerTrigger(request, rawBody)
+    trigger = await requireRelayerTrigger(request, rawBody)
+  } catch (error) {
+    return triggerFailureResponse(error, 'Relayer')
+  }
+  try {
     const result = await runDueRelayerJobs()
     return NextResponse.json({ trigger, ...result })
   } catch (error) {
-    if (error instanceof RelayerConfigError) {
-      return relayerConfigErrorResponse(error)
-    }
-    const message = errorMessage(error)
-    const status = message.includes('Unauthorized')
-      ? 401
-      : message.includes('RELAYER_ADMIN_TOKEN') || message.includes('QSTASH_')
-        ? 503
-        : 500
-    return NextResponse.json({ error: message }, { status })
+    return passFailureResponse(error, 'Relayer')
   }
 }

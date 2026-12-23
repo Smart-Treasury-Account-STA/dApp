@@ -10,6 +10,7 @@ import {
   sumAmounts,
   summaryRecipients,
   tokenFacts,
+  withFieldProblem,
 } from '@/features/payments/payment-state'
 import type { PayGateInput } from '@/features/payments/payment-state'
 import type { ContextRule } from '@/types'
@@ -264,9 +265,8 @@ describe('summaryRecipients', () => {
         count: 3,
         amounts: [2n * ONE, 2n * ONE, 2n * ONE],
         decimals: 7,
-        symbol: 'USDC',
       })
-    ).toBe('3 beneficiaries · 2.00 USDC each')
+    ).toBe('3 beneficiaries · 2.00 each')
   })
 
   it('leaves out "each" when the rows differ', () => {
@@ -275,15 +275,14 @@ describe('summaryRecipients', () => {
         count: 3,
         amounts: splitTotal(100n * ONE, 3, 7),
         decimals: 7,
-        symbol: 'USDC',
       })
     ).toBe('3 beneficiaries')
   })
 
   it('uses the singular for one beneficiary', () => {
-    expect(
-      summaryRecipients({ count: 1, amounts: null, decimals: 7, symbol: 'X' })
-    ).toBe('1 beneficiary')
+    expect(summaryRecipients({ count: 1, amounts: null, decimals: 7 })).toBe(
+      '1 beneficiary'
+    )
   })
 })
 
@@ -472,6 +471,18 @@ describe('payGate', () => {
       })
     })
 
+    it('reads the grouped amount the field shows after a blur', () => {
+      expect(
+        payGate(
+          single({
+            amountText: '1,000.00',
+            rule: ok({ enabled: true, maxSingleTransfer: 1000n * ONE }),
+            holding: holding(1000n * ONE),
+          })
+        )
+      ).toEqual({ ok: true })
+    })
+
     it('refuses zero', () => {
       expect(payGate(single({ amountText: '0.00' }))).toMatchObject({
         reason: 'Enter an amount above zero.',
@@ -562,6 +573,29 @@ describe('payGate', () => {
       })
     })
 
+    it('leaves the balance out for a payment that is paid later', () => {
+      // A scheduled payment reserves nothing: the balance is checked when
+      // it is paid, so neither a low nor an unread balance blocks it.
+      expect(
+        payGate(
+          single({
+            amountText: '5',
+            holding: holding(ONE),
+            checkBalance: false,
+          })
+        )
+      ).toEqual({ ok: true })
+      expect(payGate(single({ holding: failed, checkBalance: false }))).toEqual(
+        { ok: true }
+      )
+    })
+
+    it('still applies the limit to a payment that is paid later', () => {
+      expect(
+        payGate(single({ amountText: '1000000', checkBalance: false }))
+      ).toMatchObject({ ok: false, field: 'amount' })
+    })
+
     it("passes on the token's own gate", () => {
       expect(
         payGate(
@@ -582,5 +616,31 @@ describe('payGate', () => {
         reason: 'The balance of USDC is zero, so there is nothing to send.',
       })
     })
+  })
+})
+
+describe('withFieldProblem', () => {
+  it("keeps the payment's own reason first", () => {
+    const refused = payGate(single({ walletAddress: null }))
+    expect(
+      withFieldProblem(refused, { field: 'reference', reason: 'Too long.' })
+    ).toBe(refused)
+  })
+
+  it('refuses a payment that passes with the form problem', () => {
+    expect(
+      withFieldProblem(
+        { ok: true },
+        { field: 'reference', reason: 'A reference is at most 64 characters.' }
+      )
+    ).toEqual({
+      ok: false,
+      field: 'reference',
+      reason: 'A reference is at most 64 characters.',
+    })
+  })
+
+  it('lets it through when the form has no problem', () => {
+    expect(withFieldProblem({ ok: true }, null)).toEqual({ ok: true })
   })
 })

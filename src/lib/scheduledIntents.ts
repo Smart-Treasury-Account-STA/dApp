@@ -32,6 +32,9 @@ export type ScheduledIntentRecord = {
   amount: bigint | null
   startLedger: number | null
   endLedger: number | null
+  /** Ledgers between due children; 0 for a single execution. Optional so
+   * records built before it was read stay valid. */
+  intervalLedgers?: number | null
   maxExecutions: number | null
   executionCount: number | null
   policyVersion: number | null

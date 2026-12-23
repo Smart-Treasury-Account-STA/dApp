@@ -19,6 +19,7 @@ const badgeVariants = cva(
         warning: 'bg-warning-soft text-warning',
         info: 'bg-info-soft text-info',
         neutral,
+        muted: 'bg-neutral-soft text-muted-foreground',
         danger,
         default: neutral,
         destructive: danger,

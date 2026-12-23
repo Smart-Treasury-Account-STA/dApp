@@ -69,7 +69,7 @@ export function paymentTotal(request: PaymentRequest): bigint {
 
 /** A beneficiary as the confirm step names it: the full address always,
  * since a substituted address is what that step exists to catch. */
-function recipientText({ address, name }: Beneficiary) {
+export function recipientText({ address, name }: Beneficiary) {
   return name ? `${name} (${address})` : address
 }
 

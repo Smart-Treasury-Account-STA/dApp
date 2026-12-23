@@ -59,6 +59,7 @@ import {
   assertSourceAccountAuthIsRootOnly,
   assertUserAuthWithin,
 } from '@/lib/authScope'
+import type { LedgerClockReading } from '@/lib/calendarSchedule'
 import { decodeContextRule } from '@/lib/contextRules'
 import type { ContractSet } from '@/lib/env'
 import { errorMessage } from '@/lib/errorMessage'
@@ -591,6 +592,7 @@ export async function signAndSubmitContractInvocation({
   wallet,
   contracts = STELLAR_CONFIG.contracts,
   paymentAssets = [],
+  onSigned,
 }: {
   args: xdr.ScVal[]
   functionName: string
@@ -598,6 +600,7 @@ export async function signAndSubmitContractInvocation({
   wallet: WalletSigning
   contracts?: ContractSet
   paymentAssets?: string[]
+  onSigned?: SignedEnvelopeCallback
 }): Promise<TransactionReceipt> {
   const latestLedger = (await getServer().getLatestLedger()).sequence
   const matchedRule = await selectRuleForWallet(
@@ -618,10 +621,41 @@ export async function signAndSubmitContractInvocation({
     scope: treasuryAuthScope(contracts, paymentAssets),
   })
   const signedTxXdr = await signEnvelope(wallet, prepared.toXDR())
-
-  return submitSignedTransaction(
-    new Transaction(signedTxXdr, STELLAR_CONFIG.networkPassphrase)
+  const signedTx = new Transaction(
+    signedTxXdr,
+    STELLAR_CONFIG.networkPassphrase
   )
+  notifySigned(onSigned, signedTxXdr, signedTx.hash().toString('hex'))
+
+  return submitSignedTransaction(signedTx)
+}
+
+/**
+ * Told the signed envelope and its hash between signing and submission,
+ * so the caller can record the order before the outcome is known (the
+ * payment records POST). An observer only: it is not awaited, and neither
+ * a throw nor a rejection reaches the submission.
+ */
+export type SignedEnvelopeCallback = (
+  signedTxXdr: string,
+  hash: string
+) => void | Promise<void>
+
+export type SubmitOptions = { onSigned?: SignedEnvelopeCallback }
+
+function notifySigned(
+  onSigned: SignedEnvelopeCallback | undefined,
+  signedTxXdr: string,
+  hash: string
+) {
+  if (!onSigned) return
+  const report = (error: unknown) =>
+    console.warn('onSigned callback failed; submitting anyway.', error)
+  try {
+    void Promise.resolve(onSigned(signedTxXdr, hash)).catch(report)
+  } catch (error) {
+    report(error)
+  }
 }
 
 function getRecord(value: unknown): Record<string, unknown> {
@@ -709,6 +743,52 @@ export async function loadOwner(
  * no". `describeAssetReadiness` treats a null authorization as acceptable for
  * the same reason.
  */
+/** A G account's entry, as far as it sets how much XLM the account must
+ * keep, with the network's base reserve: all in stroops but the counts. */
+export type NativeAccountReading = {
+  balance: bigint
+  numSubEntries: number
+  numSponsoring: number
+  numSponsored: number
+  sellingLiabilities: bigint
+  baseReserve: bigint
+}
+
+/**
+ * Reads `address`'s account entry and the latest ledger header's base
+ * reserve, for the XLM a wallet deposit must leave behind. Throws when the
+ * account does not exist.
+ */
+export async function loadNativeAccount(
+  address: string
+): Promise<NativeAccountReading> {
+  const server = getServer()
+  const [entry, latest] = await Promise.all([
+    server.getAccountEntry(address),
+    server.getLatestLedger(),
+  ])
+  let sellingLiabilities = 0n
+  let numSponsoring = 0
+  let numSponsored = 0
+  const ext = entry.ext()
+  if (ext.switch() === 1) {
+    const v1 = ext.v1()
+    sellingLiabilities = BigInt(v1.liabilities().selling().toString())
+    if (v1.ext().switch() === 2) {
+      numSponsoring = v1.ext().v2().numSponsoring()
+      numSponsored = v1.ext().v2().numSponsored()
+    }
+  }
+  return {
+    balance: BigInt(entry.balance().toString()),
+    numSubEntries: entry.numSubEntries(),
+    numSponsoring,
+    numSponsored,
+    sellingLiabilities,
+    baseReserve: BigInt(latest.headerXdr.baseReserve()),
+  }
+}
+
 export async function loadAssetHolding(
   sourceAddress: string,
   holder: string,
@@ -1063,7 +1143,8 @@ export async function submitAsSourceAccount({
 export async function approveAndSubmitTransfer(
   wallet: WalletSigning,
   draft: PaymentDraft,
-  contracts: ContractSet = STELLAR_CONFIG.contracts
+  contracts: ContractSet = STELLAR_CONFIG.contracts,
+  { onSigned }: SubmitOptions = {}
 ): Promise<TransactionReceipt> {
   validatePaymentDraft(draft)
   const policyResult = await simulatePolicy(wallet.address, draft, contracts)
@@ -1082,6 +1163,7 @@ export async function approveAndSubmitTransfer(
     wallet,
     contracts,
     paymentAssets: [draft.asset],
+    onSigned,
   })
 }
 
@@ -1106,7 +1188,8 @@ export class ScheduledIntentExistsError extends Error {
 export async function approveAndSubmitSchedule(
   wallet: WalletSigning,
   draft: ScheduleDraft,
-  contracts: ContractSet = STELLAR_CONFIG.contracts
+  contracts: ContractSet = STELLAR_CONFIG.contracts,
+  { onSigned }: SubmitOptions = {}
 ): Promise<TransactionReceipt> {
   validateScheduleDraft(draft)
   const policyResult = await simulatePolicy(wallet.address, draft, contracts)
@@ -1129,13 +1212,15 @@ export async function approveAndSubmitSchedule(
     wallet,
     contracts,
     paymentAssets: [draft.asset],
+    onSigned,
   })
 }
 
 export async function approveAndSubmitSplit(
   wallet: WalletSigning,
   draft: SplitDraft,
-  contracts: ContractSet = STELLAR_CONFIG.contracts
+  contracts: ContractSet = STELLAR_CONFIG.contracts,
+  { onSigned }: SubmitOptions = {}
 ): Promise<TransactionReceipt> {
   validateSplitDraft(draft)
   const policyResult = await simulateSplitPolicy(
@@ -1158,13 +1243,15 @@ export async function approveAndSubmitSplit(
     wallet,
     contracts,
     paymentAssets: [draft.asset],
+    onSigned,
   })
 }
 
 export async function approveAndSubmitCancelSchedule(
   wallet: WalletSigning,
   intentId: string,
-  contracts: ContractSet = STELLAR_CONFIG.contracts
+  contracts: ContractSet = STELLAR_CONFIG.contracts,
+  { onSigned }: SubmitOptions = {}
 ): Promise<TransactionReceipt> {
   if (!/^(0x)?[0-9a-fA-F]{64}$/.test(intentId)) {
     throw new Error('Intent ID must be 32 bytes encoded as 64 hex characters.')
@@ -1184,6 +1271,7 @@ export async function approveAndSubmitCancelSchedule(
     sourceAddress: wallet.address,
     wallet,
     contracts,
+    onSigned,
   })
 }
 
@@ -1205,6 +1293,21 @@ export async function loadLedgerClock(): Promise<LedgerClock> {
   return {
     referenceLedger: await getLatestLedger(),
     referenceCloseTime: Math.floor(Date.now() / 1000),
+  }
+}
+
+/**
+ * The latest ledger with the close time the RPC reports for it: the clock
+ * a calendar plan is projected from. The server checks the plan against
+ * the same RPC reading after the wallet has signed, so projecting from the
+ * browser's own clock would let a skewed clock get a signed schedule
+ * refused.
+ */
+export async function loadChainClock(): Promise<LedgerClockReading> {
+  const latest = await getServer().getLatestLedger()
+  return {
+    ledger: latest.sequence,
+    closeTime: new Date(Number(latest.closeTime) * 1000),
   }
 }
 
@@ -1243,8 +1346,7 @@ function readOptionalString(value: unknown): string | null {
 
 /** Decodes one `ScheduledIntent` field-by-field rather than by shape.
  *
- * The deployed registry carries fields this workspace's source does not
- * declare (`interval_ledgers`), so anything absent has to read as "unknown"
+ * A field missing from what `get_intent` returns reads as "unknown"
  * instead of failing the whole row.
  */
 function toScheduledIntentRecord(
@@ -1260,6 +1362,7 @@ function toScheduledIntentRecord(
     amount: typeof raw.amount === 'bigint' ? raw.amount : null,
     startLedger: readOptionalNumber(raw.start_ledger),
     endLedger: readOptionalNumber(raw.end_ledger),
+    intervalLedgers: readOptionalNumber(raw.interval_ledgers),
     maxExecutions: readOptionalNumber(raw.max_executions),
     executionCount: readOptionalNumber(raw.execution_count),
     policyVersion: readOptionalNumber(raw.policy_version),
@@ -1368,6 +1471,7 @@ export async function loadScheduledIntents(
           amount: null,
           startLedger: null,
           endLedger: null,
+          intervalLedgers: null,
           maxExecutions: null,
           executionCount: null,
           policyVersion: null,

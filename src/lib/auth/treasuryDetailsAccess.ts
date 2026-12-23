@@ -27,7 +27,12 @@ export async function detailsRole({
   return (await isSigner()) ? 'signer' : 'forbidden'
 }
 
-type Allowed = { treasury: TreasuryRecord; role: 'owner' | 'signer' }
+type Allowed = {
+  treasury: TreasuryRecord
+  role: 'owner' | 'signer'
+  /** The session's address, read once for the route. */
+  subject: string
+}
 
 /**
  * Shared by the details routes: session first (401), then the treasury
@@ -39,7 +44,7 @@ export async function authorizeDetails(
   smartAccountId: string,
   allow: ReadonlyArray<'owner' | 'signer'>
 ): Promise<Allowed | { response: NextResponse }> {
-  const subject = readRelayerSessionSubject(request)
+  const subject = await readRelayerSessionSubject(request)
   if (subject === null) {
     return {
       response: NextResponse.json(
@@ -83,7 +88,7 @@ export async function authorizeDetails(
   }
 
   if (role === 'owner' || role === 'signer') {
-    if (allow.includes(role)) return { treasury, role }
+    if (allow.includes(role)) return { treasury, role, subject }
   }
   return {
     response: NextResponse.json(

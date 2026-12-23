@@ -13,6 +13,7 @@ import { Button } from '@/components/ui/button'
 import { Field, FieldError, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { membersAddHref } from '@/features/members/add-request'
+import { postChanges } from '@/features/records/records-client'
 import { useStagedWrite } from '@/features/security/use-staged-write'
 import { WriteConfirmDialog } from '@/features/treasury/components/write-confirm-dialog'
 import {
@@ -62,7 +63,7 @@ function errorMessage(error: unknown, fallback: string) {
  */
 export function GuardianResumeBanner() {
   const queryClient = useQueryClient()
-  const { contacts, contracts, record } = useTreasuryContext()
+  const { contacts, contracts, record, smartAccountId } = useTreasuryContext()
   const { wallet } = useWallet()
   const isOwner =
     wallet.address !== null && wallet.address === record.ownerAddress
@@ -89,6 +90,7 @@ export function GuardianResumeBanner() {
     wallet,
     onWritten: () =>
       void queryClient.invalidateQueries({ queryKey: ['names'] }),
+    record: (txHash) => postChanges(smartAccountId, txHash),
   })
 
   const [replacing, setReplacing] = useState<string | null>(null)

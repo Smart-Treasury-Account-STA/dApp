@@ -24,11 +24,13 @@ import { signMessage } from '@/lib/wallet'
  * breaks a page: the caller falls back to short addresses.
  */
 
-/** What a newly opened session changes: the probe and every name read. */
+/** What a newly opened session changes: the probe, every name read, and
+ * the payment records, whose names and references follow the session. */
 export const SESSION_QUERY_KEYS = [
   ['session'],
   ['names'],
   ['create', 'relayer-session'],
+  ['records'],
 ] as const
 
 /** Call wherever a wallet session has just been opened. */

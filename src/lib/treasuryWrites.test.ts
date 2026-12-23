@@ -1,4 +1,4 @@
-import { Address, xdr } from '@stellar/stellar-sdk'
+import { Address, scValToNative, xdr } from '@stellar/stellar-sdk'
 import { describe, expect, it } from 'vitest'
 
 import { STELLAR_CONFIG } from '@/config'
@@ -18,6 +18,7 @@ import {
   cancelRecoveryOperation,
   cancelScheduledPaymentOperation,
   cancelThresholdChangeOperation,
+  depositOperation,
   finalizeRecoveryOperation,
   freezeOperation,
   openRecoveryOperation,
@@ -689,5 +690,52 @@ describe('summaries', () => {
       setOperationAllowedOperation({ operation: 'transfer', allowed: false })
         .summary
     ).toMatch(/turn off/i)
+  })
+})
+
+describe('depositOperation', () => {
+  const TREASURY = 'CD6GY4UUTNPW4TUV7LDL5SELN4BBHJG4KDDT3W6G23DY6XCGM75MULMQ'
+
+  it('transfers on the token contract from the wallet to the treasury', () => {
+    const op = depositOperation({
+      token: { contractId: ASSET, symbol: 'USDC', decimals: 7 },
+      from: SIGNER,
+      to: TREASURY,
+      amount: 12_500_000n,
+    })
+
+    expect(op.contractId).toBe(ASSET)
+    expect(op.functionName).toBe('transfer')
+    expect(op.strategy).toBe('source-account')
+    expect(Address.fromScVal(op.args[0]).toString()).toBe(SIGNER)
+    expect(Address.fromScVal(op.args[1]).toString()).toBe(TREASURY)
+    expect(scValToNative(op.args[2])).toBe(12_500_000n)
+    expect(op.summary).toBe(
+      `Send 1.25 USDC from your wallet to treasury ${TREASURY}.`
+    )
+  })
+
+  it('names a token by its full address when its symbol is unknown', () => {
+    const op = depositOperation({
+      token: { contractId: ASSET, symbol: ASSET, decimals: 7 },
+      from: SIGNER,
+      to: TREASURY,
+      amount: 12_500_000n,
+    })
+
+    expect(op.summary).toBe(
+      `Send 1.25 of token ${ASSET} from your wallet to treasury ${TREASURY}.`
+    )
+  })
+
+  it('refuses an amount that is not positive', () => {
+    expect(() =>
+      depositOperation({
+        token: { contractId: ASSET, symbol: 'USDC', decimals: 7 },
+        from: SIGNER,
+        to: TREASURY,
+        amount: 0n,
+      })
+    ).toThrow('A deposit must be more than zero.')
   })
 })

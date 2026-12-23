@@ -14,7 +14,7 @@ import { GuardianResumeBanner } from '@/features/treasury/guardian-resume-banner
 import { useTreasury } from '@/features/treasury/queries'
 import { TreasuryProvider } from '@/features/treasury/treasury-context'
 import { useTreasuryDetails } from '@/features/treasury/use-treasury-names'
-import { treasuryPageFromPath } from '@/lib/shell'
+import { overviewSubPageFromPath, treasuryPageFromPath } from '@/lib/shell'
 import { toContractSet } from '@/lib/treasuryRegistry/types'
 import { useWallet } from '@/providers/wallet-provider'
 
@@ -30,7 +30,9 @@ import { useWallet } from '@/providers/wallet-provider'
 export default function TreasuryLayout({ children }: { children: ReactNode }) {
   const params = useParams<{ smartAccountId: string }>()
   const smartAccountId = params.smartAccountId
-  const page = treasuryPageFromPath(usePathname())
+  const pathname = usePathname()
+  const page = treasuryPageFromPath(pathname)
+  const subPage = overviewSubPageFromPath(pathname)
   const treasuryQuery = useTreasury(smartAccountId)
   const record = treasuryQuery.data
   const { restoring, wallet } = useWallet()
@@ -93,7 +95,11 @@ export default function TreasuryLayout({ children }: { children: ReactNode }) {
       <div className="bg-background text-foreground flex min-h-screen flex-col lg:flex-row">
         <TreasurySidebar page={page} />
         <div className="flex min-w-0 flex-1 flex-col">
-          <TreasuryHeader page={page} smartAccountId={smartAccountId} />
+          <TreasuryHeader
+            page={page}
+            smartAccountId={smartAccountId}
+            subPage={subPage}
+          />
           <div className="flex w-full max-w-[1200px] flex-col gap-6 px-10 pt-8 pb-12 max-sm:px-4">
             <WalletNetworkBanner />
             <GuardianResumeBanner />

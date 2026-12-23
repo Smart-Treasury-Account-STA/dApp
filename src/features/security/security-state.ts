@@ -674,6 +674,22 @@ export function revokeDescription(count: number): string {
     : `Permanently blocks the ${count} scheduled payments. Immediate payments keep working.`
 }
 
+/** Revoke all opens a wallet session first, to record each cancellation
+ * (`sessionForRecords`): one prompt the approval count does not include,
+ * so the window says so whenever it will be asked. */
+export function revokeSignInNote({
+  canSignIn,
+  sessionActive,
+  sessionAvailable,
+}: {
+  canSignIn: boolean
+  sessionActive: boolean
+  sessionAvailable: boolean
+}): string | null {
+  if (sessionActive || !sessionAvailable || !canSignIn) return null
+  return 'Before the first approval, your wallet asks you to sign in once, so each cancellation is recorded. Signing in sends no transaction.'
+}
+
 /** "Since Dec 19, 2:05 PM" on a paused treasury, when the `paused` event
  * was found; nothing otherwise, never a guessed date. */
 export function pausedSinceTag(

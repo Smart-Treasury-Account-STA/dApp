@@ -52,7 +52,8 @@ export const DialogContent = React.forwardRef<
       {...props}
     >
       {children}
-      <DialogPrimitive.Close className="ring-offset-background focus-visible:ring-ring absolute top-4 right-4 rounded-sm opacity-70 transition-opacity hover:opacity-100 focus:outline-none focus-visible:ring-2">
+      {/* A 44 px target, the icon centred in it, as the mockups ask. */}
+      <DialogPrimitive.Close className="ring-offset-background focus-visible:ring-ring hover:bg-muted absolute top-3.5 right-3.5 flex size-11 items-center justify-center rounded-lg opacity-70 transition-opacity hover:opacity-100 focus:outline-none focus-visible:ring-2">
         <X className="size-4" />
         <span className="sr-only">Close</span>
       </DialogPrimitive.Close>

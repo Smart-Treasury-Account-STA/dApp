@@ -48,6 +48,18 @@ describe('openWalletRelayerSession', () => {
     })
   })
 
+  it("refuses with the server's words when no session could be opened", async () => {
+    fetchMock
+      .mockResolvedValueOnce(json({ challenge: 'sign me', mac: 'ab12' }))
+      .mockResolvedValueOnce(
+        json({ error: 'Could not open a session. Try again.' }, false)
+      )
+
+    await expect(
+      openWalletRelayerSession(ADDRESS, async () => 'c2lnbmF0dXJl')
+    ).rejects.toThrow(new Error('Could not open a session. Try again.'))
+  })
+
   it('never asks the wallet to sign when the challenge was refused', async () => {
     fetchMock.mockResolvedValueOnce(json({ error: 'nope' }, false))
     const sign = vi.fn()
@@ -150,11 +162,41 @@ describe('closeRelayerSession', () => {
     expect(init).toMatchObject({ method: 'DELETE', credentials: 'same-origin' })
   })
 
-  it('resolves even when the server cannot be reached', async () => {
-    // Disconnecting the wallet must never wait on, or fail with, sign-out.
+  it('resolves with nothing to tell once the session is revoked', async () => {
+    fetchMock.mockResolvedValueOnce(json({ ok: true }))
+
+    await expect(closeRelayerSession()).resolves.toBeNull()
+  })
+
+  it("resolves with the server's words when other copies stay valid", async () => {
+    const message =
+      'Signed out in this browser, but other copies of this session could not be revoked. Sign in and out again to retry.'
+    fetchMock.mockResolvedValueOnce(json({ error: message }, false))
+
+    await expect(closeRelayerSession()).resolves.toBe(message)
+  })
+
+  it('resolves with a warning when the server cannot be reached', async () => {
+    // Disconnecting the wallet must never wait on, or fail with, sign-out;
+    // but the session was not touched, so the person must know.
     fetchMock.mockRejectedValueOnce(new Error('offline'))
 
-    await expect(closeRelayerSession()).resolves.toBeUndefined()
+    await expect(closeRelayerSession()).resolves.toBe(
+      'Could not reach the server: this session may still be active. Disconnect again to end it.'
+    )
+  })
+
+  it('resolves with a warning when a refusal says nothing', async () => {
+    fetchMock.mockResolvedValueOnce({
+      ok: false,
+      json: async () => {
+        throw new SyntaxError('Unexpected token <')
+      },
+    } as unknown as Response)
+
+    await expect(closeRelayerSession()).resolves.toBe(
+      'Could not reach the server: this session may still be active. Disconnect again to end it.'
+    )
   })
 })
 
