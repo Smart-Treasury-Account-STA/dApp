@@ -72,6 +72,7 @@ import {
   blockCancelledRelayerJob,
   enqueueRelayerJob,
 } from '@/lib/relayer/executor'
+import { queueRefusal } from '@/lib/relayer/queueRefusal'
 import type { TreasuryRecord } from '@/lib/treasuryRegistry/types'
 
 const harness = vi.hoisted(() => ({ db: null as unknown as Database }))
@@ -439,6 +440,10 @@ describe('recordSignedOrder', () => {
       }
     }
 
+    // As the app builds it: the signer's wallet is the source, and its
+    // Entry B carries the signer's own authorization beside the treasury's.
+    const SIGNED_BY_SIGNER = { source: SIGNER, authorizers: [SA, SIGNER] }
+
     beforeEach(() => {
       readLatestLedgerMock.mockResolvedValue(clock)
     })
@@ -517,7 +522,7 @@ describe('recordSignedOrder', () => {
     })
 
     it("keeps a signer's plan, but not a signer's reference", async () => {
-      const envelope = scheduleEnvelope(intentFor(plan))
+      const envelope = scheduleEnvelope(intentFor(plan), SIGNED_BY_SIGNER)
       const { order } = await recordSignedOrder(
         TREASURY,
         envelope.toXDR(),
@@ -532,7 +537,7 @@ describe('recordSignedOrder', () => {
     })
 
     it("holds a signer's schedule to its planned 00:00 New York once it lands", async () => {
-      const envelope = scheduleEnvelope(intentFor(plan))
+      const envelope = scheduleEnvelope(intentFor(plan), SIGNED_BY_SIGNER)
       await recordSignedOrder(TREASURY, envelope.toXDR(), BY_SIGNER, { plan })
       fetchTransactionMock.mockResolvedValue(
         succeeded(envelope, [events.intentCreated()])
@@ -563,6 +568,61 @@ describe('recordSignedOrder', () => {
         child2 - 60_000
       )
       expect(held?.getTime()).toBe(child2)
+    })
+
+    it('ignores the plan of a signer who did not sign the envelope, recording it without one', async () => {
+      const envelope = scheduleEnvelope(intentFor(plan))
+      const { order } = await recordSignedOrder(
+        TREASURY,
+        envelope.toXDR(),
+        BY_SIGNER,
+        { plan }
+      )
+      expect(order).toMatchObject({ status: 'pending', plan: null })
+    })
+
+    it("ignores a non-author's plan on an envelope the chain already confirmed, changing nothing", async () => {
+      const envelope = scheduleEnvelope(intentFor(plan))
+      await confirmOrder({
+        smartAccountId: SA,
+        kind: 'recurring',
+        asset: USDC,
+        recipients: [{ address: DEST, amount: '10' }],
+        amount: 10n,
+        intentId: INTENT,
+        maxExecutions: 4,
+        createdTxHash: hashOf(envelope),
+      })
+      const before = await snapshot()
+      const { order } = await recordSignedOrder(
+        TREASURY,
+        envelope.toXDR(),
+        BY_SIGNER,
+        { plan }
+      )
+      expect(order.plan).toBeNull()
+      expect(await snapshot()).toEqual(before)
+    })
+
+    it("lets the envelope's author replace a plan someone else set", async () => {
+      const envelope = scheduleEnvelope(intentFor(plan), SIGNED_BY_SIGNER)
+      // Set before plans were checked against their author.
+      const confirmed = await confirmOrder({
+        smartAccountId: SA,
+        kind: 'recurring',
+        asset: USDC,
+        recipients: [{ address: DEST, amount: '10' }],
+        amount: 10n,
+        intentId: INTENT,
+        maxExecutions: 4,
+        plan: { frequency: 'weekly', firstDate: '2027-02-01' },
+        createdTxHash: hashOf(envelope),
+      })
+      await recordSignedOrder(TREASURY, envelope.toXDR(), BY_SIGNER, { plan })
+      expect((await getOrder(SA, confirmed.id))?.plan).toEqual({
+        frequency: 'weekly',
+        firstDate: '2027-01-04',
+      })
     })
 
     it('refuses a plan its intent does not honour, writing nothing', async () => {
@@ -756,6 +816,106 @@ describe('recordConfirmedOrder', () => {
     expect(queue).toEqual({ queued: true })
   })
 
+  describe('the plan of a landed schedule', () => {
+    const clock = { ledger: LEDGER, closeTime: new Date(CLOSED_AT * 1000) }
+    const plan: CalendarPlan = {
+      frequency: 'weekly',
+      firstDate: '2027-01-04',
+      endDate: '2027-01-25',
+    }
+    const projection = projectSchedule(plan, clock)
+    const fields: IntentFields = {
+      startLedger: projection.startLedger,
+      endLedger: projection.endLedger,
+      intervalLedgers: projection.intervalLedgers,
+      maxExecutions: projection.maxExecutions,
+    }
+    const STORED = { frequency: 'weekly', firstDate: '2027-01-04' }
+    // A plan already on the row, set by someone else before plans were
+    // checked against their author.
+    const OTHER_PLAN = { frequency: 'weekly' as const, firstDate: '2027-02-01' }
+
+    async function confirm(
+      author: { address: string },
+      options: Parameters<typeof scheduleEnvelope>[1] = {}
+    ) {
+      const envelope = scheduleEnvelope(fields, options)
+      fetchTransactionMock.mockResolvedValue(
+        succeeded(envelope, [events.intentCreated()])
+      )
+      return recordConfirmedOrder(TREASURY, hashOf(envelope), author, { plan })
+    }
+
+    async function seedWithOtherPlan(
+      options: Parameters<typeof scheduleEnvelope>[1] = {}
+    ) {
+      return confirmOrder({
+        smartAccountId: SA,
+        kind: 'recurring',
+        asset: USDC,
+        recipients: [{ address: DEST, amount: '3500000000' }],
+        amount: 3_500_000_000n,
+        intentId: INTENT,
+        maxExecutions: 4,
+        plan: OTHER_PLAN,
+        createdTxHash: hashOf(scheduleEnvelope(fields, options)),
+      })
+    }
+
+    it("ignores a signer's plan for a transaction they did not sign, and still confirms and queues it", async () => {
+      const { order, queue } = await confirm(BY_SIGNER)
+      expect(order).toMatchObject({ status: 'validated', plan: null })
+      expect(queue).toEqual({ queued: true })
+    })
+
+    it("keeps the plan of the transaction's source", async () => {
+      const { order } = await confirm(BY_SIGNER, { source: SIGNER })
+      expect(order.plan).toEqual(STORED)
+    })
+
+    it('keeps the plan of a signer the transaction carries authorization from', async () => {
+      const { order } = await confirm(BY_SIGNER, { authorizers: [SA, SIGNER] })
+      expect(order.plan).toEqual(STORED)
+    })
+
+    it("keeps the owner's plan, though the owner signed nothing", async () => {
+      const { order } = await confirm(BY_OWNER)
+      expect(order.plan).toEqual(STORED)
+    })
+
+    it('lets the author replace a plan someone else set', async () => {
+      const seeded = await seedWithOtherPlan({ source: SIGNER })
+      await confirm(BY_SIGNER, { source: SIGNER })
+      expect((await getOrder(SA, seeded.id))?.plan).toEqual(STORED)
+    })
+
+    it('lets the owner replace a plan someone else set', async () => {
+      const seeded = await seedWithOtherPlan()
+      await confirm(BY_OWNER)
+      expect((await getOrder(SA, seeded.id))?.plan).toEqual(STORED)
+    })
+
+    it('leaves a plan someone else set as it was for a non-author', async () => {
+      const seeded = await seedWithOtherPlan()
+      await confirm(BY_SIGNER)
+      expect((await getOrder(SA, seeded.id))?.plan).toEqual(OTHER_PLAN)
+    })
+
+    it("does not check a non-author's plan at all: one the intent does not honour changes nothing", async () => {
+      const envelope = scheduleEnvelope(fields)
+      fetchTransactionMock.mockResolvedValue(
+        succeeded(envelope, [events.intentCreated()])
+      )
+      const { order } = await recordConfirmedOrder(
+        TREASURY,
+        hashOf(envelope),
+        BY_SIGNER,
+        { plan: { ...plan, endDate: '2027-02-01' } }
+      )
+      expect(order).toMatchObject({ status: 'validated', plan: null })
+    })
+  })
+
   it('keeps a confirmed schedule the relayer refuses, and says why', async () => {
     const envelope = scheduleEnvelope({
       startLedger: LEDGER + 100,
@@ -766,13 +926,45 @@ describe('recordConfirmedOrder', () => {
     fetchTransactionMock.mockResolvedValue(
       succeeded(envelope, [events.intentCreated()])
     )
-    enqueueMock.mockRejectedValue(new Error('Relayer limit reached.'))
+    enqueueMock.mockRejectedValue(queueRefusal('Relayer limit reached.'))
     const { queue } = await recordConfirmedOrder(
       TREASURY,
       hashOf(envelope),
       BY_OWNER
     )
     expect(queue).toEqual({ queued: false, message: 'Relayer limit reached.' })
+    expect(await orders()).toHaveLength(1)
+  })
+
+  it('keeps a confirmed schedule the relayer could not queue, saying only to try again', async () => {
+    const envelope = scheduleEnvelope({
+      startLedger: LEDGER + 100,
+      endLedger: LEDGER + 1_000,
+      intervalLedgers: 0,
+      maxExecutions: 1,
+    })
+    fetchTransactionMock.mockResolvedValue(
+      succeeded(envelope, [events.intentCreated()])
+    )
+    const failure = new Error(
+      'connect ECONNREFUSED https://rpc.example/?key=secret'
+    )
+    enqueueMock.mockRejectedValue(failure)
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { queue } = await recordConfirmedOrder(
+      TREASURY,
+      hashOf(envelope),
+      BY_OWNER
+    )
+    expect(queue).toEqual({
+      queued: false,
+      message: 'Could not queue the schedule. Try again.',
+    })
+    expect(logged).toHaveBeenCalledWith(
+      `Could not queue schedule ${INTENT} of ${SA}.`,
+      failure
+    )
+    logged.mockRestore()
     expect(await orders()).toHaveLength(1)
   })
 })

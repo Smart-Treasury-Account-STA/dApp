@@ -22,6 +22,7 @@ import {
   dateColumnWidth,
   occurrencePaymentText,
   scheduleFrequencyText,
+  scheduleNote,
   upcomingCards,
   upcomingDate,
   upcomingStatus,
@@ -59,7 +60,7 @@ function Actions({
 }) {
   return (
     <span className="flex justify-end gap-2">
-      {schedule.queued ? null : (
+      {schedule.queued || schedule.notServed ? null : (
         <Button
           disabled={actions.queueing !== null}
           onClick={() => actions.onQueue(schedule)}
@@ -109,6 +110,10 @@ export function UpcomingCards({
     view.occurrences.filter((row) => row.overdue).map((row) => row.paymentId)
   )
   const schedules = new Map(view.schedules.map((row) => [row.paymentId, row]))
+  const listed = new Map<string, number>()
+  for (const row of view.occurrences) {
+    listed.set(row.paymentId, (listed.get(row.paymentId) ?? 0) + 1)
+  }
 
   function people(destination: string) {
     const name = nameOf(destination)
@@ -123,6 +128,7 @@ export function UpcomingCards({
     const who = people(schedule.destination)
     const amount = amountLabel(schedule.amount, unitOf(schedule.asset))
     const date = dateOf(schedule.next.at, schedule.next.estimated)
+    const note = scheduleNote(schedule, listed.get(schedule.paymentId) ?? 0)
     const target: CancelTarget = {
       schedule,
       name: who.name ?? who.short,
@@ -139,9 +145,16 @@ export function UpcomingCards({
           time={upcomingTime(schedule.next.at)}
         />,
         who.cell,
-        <span className="text-neutral text-[13px]" key="middle">
-          {middle ?? '—'}
-        </span>,
+        note ? (
+          <span className="flex min-w-0 flex-col" key="middle">
+            <span className="text-neutral text-[13px]">{middle ?? '—'}</span>
+            <span className="text-warning text-xs">{note}</span>
+          </span>
+        ) : (
+          <span className="text-neutral text-[13px]" key="middle">
+            {middle ?? '—'}
+          </span>
+        ),
         <span
           className="font-semibold whitespace-nowrap tabular-nums"
           key="amount"
@@ -202,7 +215,7 @@ export function UpcomingCards({
   // with an unqueued schedule also shows Queue, so it gets the room for
   // both buttons.
   const actionWidth = (rows: readonly UpcomingSchedule[]) =>
-    actions && rows.some((row) => !row.queued) ? 152 : 76
+    actions && rows.some((row) => !row.queued && !row.notServed) ? 152 : 76
   const action = (rows: readonly UpcomingSchedule[]): RecordColumn => ({
     label: '',
     align: 'right',

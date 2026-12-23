@@ -1,4 +1,8 @@
-import { END_GRACE_SECONDS, plannedInstant } from '@/lib/calendarSchedule'
+import {
+  END_GRACE_SECONDS,
+  MAX_PLANNED_PAYMENTS,
+  plannedInstant,
+} from '@/lib/calendarSchedule'
 import type { LedgerClockReading } from '@/lib/calendarSchedule'
 import { LEDGER_CLOSE_SECONDS } from '@/lib/constants'
 import type { OnChainIntent } from '@/lib/payments/chain'
@@ -8,6 +12,7 @@ import type {
   StoredPlan,
 } from '@/lib/payments/types'
 import { isTerminalRelayerJob } from '@/lib/relayer/jobStatus'
+import { relayerServesInterval } from '@/lib/relayer/limits'
 import { dueLedgerFor } from '@/lib/relayer/schedule'
 import type { RelayerJobRecord } from '@/lib/relayer/types'
 
@@ -21,6 +26,14 @@ import type { RelayerJobRecord } from '@/lib/relayer/types'
  */
 
 export const UPCOMING_HORIZON_MS = 30 * 86_400_000
+
+/**
+ * The most children of one schedule a round walks and lists: as many as a
+ * calendar plan makes. The intent is anyone's to register on their own
+ * treasury, so its count never bounds a loop; a schedule with more due
+ * within the horizon is listed with these, marked `truncated`.
+ */
+export const MAX_LISTED_CHILDREN = MAX_PLANNED_PAYMENTS
 
 export type UpcomingOccurrence = {
   paymentId: string
@@ -57,6 +70,14 @@ export type UpcomingSchedule = {
   startLedger: number
   endLedger: number
   queued: boolean
+  /** A recurring schedule, with no live relayer job, whose payments are
+   * closer than the shared relayer allows (`RELAYER_MIN_INTERVAL_LEDGERS`):
+   * the relayer will not queue it, yet the chain can still pay it, so it
+   * stays listed. */
+  notServed: boolean
+  /** More children are due within the horizon than are listed: its
+   * occurrences stop at `MAX_LISTED_CHILDREN`. */
+  truncated: boolean
   next: Pick<UpcomingOccurrence, 'sequence' | 'at' | 'estimated'>
 }
 
@@ -77,6 +98,10 @@ export type UpcomingInput = {
   clock: LedgerClockReading
   now: number
   isCreator: boolean
+  /** The relayer's least interval for a recurring schedule
+   * (`RELAYER_MIN_INTERVAL_LEDGERS`): one closer than that is listed as not
+   * served. */
+  minIntervalLedgers: number
 }
 
 type LiveIntent = {
@@ -168,6 +193,30 @@ function occurrenceDate(
   }
 }
 
+/**
+ * The first child from `from` still payable under a plan: the planned dates
+ * only increase, so a binary search skips the children past their 7-day
+ * grace without walking them. `last + 1` when none is left.
+ */
+function firstWithinGrace(
+  plan: StoredPlan,
+  from: number,
+  last: number,
+  now: number
+) {
+  let low = from
+  let high = last + 1
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2)
+    const missed =
+      now - plannedInstant(plan, middle - 1).getTime() >
+      END_GRACE_SECONDS * 1000
+    if (missed) low = middle + 1
+    else high = middle
+  }
+  return low
+}
+
 function isQueued(job: RelayerJobRecord | null | undefined) {
   return job !== null && job !== undefined && !isTerminalRelayerJob(job)
 }
@@ -179,6 +228,7 @@ export function buildUpcoming({
   clock,
   now,
   isCreator,
+  minIntervalLedgers,
 }: UpcomingInput): UpcomingView {
   const horizon = now + UPCOMING_HORIZON_MS
   const schedules: UpcomingSchedule[] = []
@@ -194,21 +244,22 @@ export function buildUpcoming({
 
     // The children still to pay: from the relayer's next child (past any
     // it skipped, which the chain's count does not show), without a
-    // planned child past its 7-day grace window, which it will not pay.
+    // planned child past its 7-day grace window, which it will not pay;
+    // up to the first past the horizon, and never more than the cap.
+    const from = Math.max(intent.executionCount + 1, job?.childSequence ?? 0)
+    const first = order.plan
+      ? firstWithinGrace(order.plan, from, intent.maxExecutions, now)
+      : from
+    const last = Math.min(intent.maxExecutions, first + MAX_LISTED_CHILDREN - 1)
     const payable: { sequence: number; at: Date; estimated: boolean }[] = []
-    for (
-      let sequence = Math.max(
-        intent.executionCount + 1,
-        job?.childSequence ?? 0
-      );
-      sequence <= intent.maxExecutions;
-      sequence += 1
-    ) {
+    let pastHorizon = false
+    for (let sequence = first; sequence <= last; sequence += 1) {
       const date = occurrenceDate(order.plan, intent, sequence, clock)
-      if (order.plan && now - date.at.getTime() > END_GRACE_SECONDS * 1000) {
-        continue
-      }
       payable.push({ sequence, ...date })
+      if (date.at.getTime() > horizon) {
+        pastHorizon = true
+        break
+      }
     }
     const next = payable[0]
     if (!next) continue
@@ -228,6 +279,9 @@ export function buildUpcoming({
       startLedger: intent.startLedger,
       endLedger: intent.endLedger,
       queued,
+      // A live job is paid whatever the interval: runs never re-check it.
+      notServed: !queued && !relayerServesInterval(intent, minIntervalLedgers),
+      truncated: !pastHorizon && last < intent.maxExecutions,
       next: {
         sequence: next.sequence,
         at: next.at.toISOString(),

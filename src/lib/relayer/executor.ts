@@ -24,8 +24,13 @@ import {
   isRelayerJobInFlight,
   isTerminalRelayerJob,
 } from '@/lib/relayer/jobStatus'
-import { RelayerConfigError, readRelayerLimits } from '@/lib/relayer/limits'
+import {
+  RelayerConfigError,
+  readRelayerLimits,
+  relayerServesInterval,
+} from '@/lib/relayer/limits'
 import type { RelayerLimits } from '@/lib/relayer/limits'
+import { queueRefusal } from '@/lib/relayer/queueRefusal'
 import { readIntentRegistryExecutor } from '@/lib/relayer/registryExecutor'
 import { dueLedgerFor } from '@/lib/relayer/schedule'
 import {
@@ -146,10 +151,10 @@ export async function readQueueableScheduledIntent(
   )) as IntentRegistryState | null
 
   if (!intent) {
-    throw new Error('Scheduled intent was not found on-chain.')
+    throw queueRefusal('Scheduled intent was not found on-chain.')
   }
   if (intent.cancelled) {
-    throw new Error('Scheduled intent is cancelled on-chain.')
+    throw queueRefusal('Scheduled intent is cancelled on-chain.')
   }
 
   const startLedger = numeric(intent.start_ledger ?? intent.startLedger, 0)
@@ -166,8 +171,13 @@ export async function readQueueableScheduledIntent(
   // recurring schedule's children are all due at once, and the contract's
   // cadence check is skipped altogether at 0 (F10).
   const { minIntervalLedgers } = readRelayerLimits()
-  if (maxExecutions > 1 && intervalLedgers < minIntervalLedgers) {
-    throw new Error(
+  if (
+    !relayerServesInterval(
+      { maxExecutions, intervalLedgers },
+      minIntervalLedgers
+    )
+  ) {
+    throw queueRefusal(
       `A recurring schedule's payments must be at least ${minIntervalLedgers} ledgers apart (about ${Math.round((minIntervalLedgers * 5) / 60)} minutes) for the shared relayer; this one's interval is ${intervalLedgers}.`
     )
   }
@@ -175,7 +185,7 @@ export async function readQueueableScheduledIntent(
     contracts.intentRegistry
   )
   if (registryExecutor !== executor.publicKey()) {
-    throw new Error(
+    throw queueRefusal(
       `This treasury's intent_registry executor is ${registryExecutor ?? 'unset'}, not this relayer's (${executor.publicKey()}), so the relayer could never execute its payments.`
     )
   }
@@ -219,7 +229,7 @@ export async function enqueueRelayerJob(
   const { maxActiveJobsPerTreasury } = readRelayerLimits()
   const active = await countActiveRelayerJobsForTreasury(smartAccountId)
   if (active >= maxActiveJobsPerTreasury) {
-    throw new Error(
+    throw queueRefusal(
       `This treasury already has ${active} active relayer jobs, the most the shared relayer serves per treasury (${maxActiveJobsPerTreasury}). Wait for one to finish, or cancel one.`
     )
   }

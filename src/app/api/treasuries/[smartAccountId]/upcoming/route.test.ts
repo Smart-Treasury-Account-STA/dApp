@@ -14,7 +14,11 @@ import { GET } from '@/app/api/treasuries/[smartAccountId]/upcoming/route'
 import type { Database } from '@/lib/db'
 import { payments, relayerJobs, treasuries } from '@/lib/db/schema'
 import { createTestDatabase } from '@/lib/db/testing'
-import { readIntent, readLatestLedger } from '@/lib/payments/chain'
+import {
+  readIntent,
+  readLatestLedger,
+  readOnChainOwner,
+} from '@/lib/payments/chain'
 import { confirmOrder } from '@/lib/payments/store'
 import {
   DEST,
@@ -34,6 +38,8 @@ vi.mock('@/lib/db', async (importOriginal) => ({
 }))
 const readRelayerSessionSubject = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/relayer/auth', () => ({ readRelayerSessionSubject }))
+const loadTreasurySigners = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/auth/treasuryAccess', () => ({ loadTreasurySigners }))
 vi.mock('@/lib/payments/chain', () => ({
   fetchTransaction: vi.fn(),
   readIntent: vi.fn(),
@@ -71,6 +77,7 @@ beforeEach(async () => {
   await harness.db.delete(treasuries)
   await harness.db.insert(treasuries).values(treasuryRow())
   readRelayerSessionSubject.mockReturnValue(null)
+  loadTreasurySigners.mockResolvedValue(new Set([OWNER, SIGNER]))
   readLatestLedgerMock.mockResolvedValue({
     ledger: LEDGER,
     closeTime: new Date(),
@@ -130,6 +137,33 @@ describe('GET /upcoming', () => {
     readRelayerSessionSubject.mockReturnValue(OWNER)
     const body = await (await get()).json()
     expect(body.schedules[0].reference).toBe('Rent')
+  })
+
+  it('gives the registry creator no reference once a recovery replaced them', async () => {
+    readRelayerSessionSubject.mockReturnValue(OWNER)
+    loadTreasurySigners.mockResolvedValue(new Set([SIGNER]))
+    vi.mocked(readOnChainOwner).mockResolvedValue(SIGNER)
+    const response = await get()
+    expect(response.status).toBe(200)
+    expect((await response.json()).schedules[0].reference).toBeNull()
+  })
+
+  it('gives the creator no reference when the chain cannot say they still hold it', async () => {
+    readRelayerSessionSubject.mockReturnValue(OWNER)
+    loadTreasurySigners.mockRejectedValue(new Error('rpc down'))
+    const response = await get()
+    expect(response.status).toBe(200)
+    expect((await response.json()).schedules[0].reference).toBeNull()
+    expect(console.error).toHaveBeenCalledWith(
+      'Could not check that the creator still holds the treasury.',
+      expect.any(Error)
+    )
+  })
+
+  it('reads no signers for a session that is not the creator', async () => {
+    readRelayerSessionSubject.mockReturnValue(SIGNER)
+    await get()
+    expect(loadTreasurySigners).not.toHaveBeenCalled()
   })
 
   it('counts a queued schedule in committed', async () => {

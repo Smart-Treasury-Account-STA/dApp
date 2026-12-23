@@ -128,11 +128,17 @@ export function decodeSignedEnvelope(envelopeXdr: string, passphrase: string) {
     hash: parsed.hash().toString('hex'),
     validUntil: validUntilOf(parsed),
     invocation,
+    source: parsed.source,
     authorizers: authorizersOf(parsed),
   }
 }
 
-/** The call of a transaction the RPC returned, fee-bumped or not. */
+/**
+ * The call of a transaction the RPC returned, fee-bumped or not, with who
+ * authored it: its source and the addresses it carries authorization from.
+ * A fee-bump's are its inner transaction's; whoever paid the fee authored
+ * nothing.
+ */
 export function decodeTransactionEnvelope(
   envelope: xdr.TransactionEnvelope,
   passphrase: string
@@ -140,7 +146,13 @@ export function decodeTransactionEnvelope(
   const parsed = TransactionBuilder.fromXDR(envelope, passphrase)
   const tx =
     parsed instanceof FeeBumpTransaction ? parsed.innerTransaction : parsed
-  return { validUntil: validUntilOf(tx), invocation: invocationOf(tx) }
+  const invocation = invocationOf(tx)
+  return {
+    validUntil: validUntilOf(tx),
+    invocation,
+    source: tx.source,
+    authorizers: authorizersOf(tx),
+  }
 }
 
 function address(value: xdr.ScVal | undefined) {

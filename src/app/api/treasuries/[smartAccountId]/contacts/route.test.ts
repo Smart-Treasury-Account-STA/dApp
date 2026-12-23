@@ -29,6 +29,9 @@ vi.mock('@/lib/treasuryRegistry/resolveContracts', () => ({
   resolveTreasuryContracts,
 }))
 
+const readOnChainOwner = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/payments/chain', () => ({ readOnChainOwner }))
+
 const ID = 'CB27DZEFUL4RUZGEXB3SBMVN4W5LXYSGDAPI6VSIS5OT7UC2XDULRYLZ'
 const OWNER = 'GB2KHXT4JHCUZW5I3ILKEJMIAHPIKT5AKNSUCWUILNMQHIXRAOL5EQ4T'
 const SIGNER = 'GCCPEHVEREZWAZ4W63HZLBLAO2IKNLDXX5NZNYXIWH4ZNBY7KZOULIN6'
@@ -89,7 +92,8 @@ beforeEach(() => {
   resolveTreasuryContracts.mockResolvedValue({})
   getTreasury.mockResolvedValue({ smartAccountId: ID, ownerAddress: OWNER })
   readRelayerSessionSubject.mockReturnValue(OWNER)
-  loadTreasurySigners.mockResolvedValue(new Set([SIGNER]))
+  loadTreasurySigners.mockResolvedValue(new Set([OWNER, SIGNER]))
+  readOnChainOwner.mockReset()
   deleteContact.mockResolvedValue(true)
 })
 
@@ -118,6 +122,21 @@ describe('DELETE /contacts', () => {
     expect((await del()).status).toBe(403)
     expect(resolveTreasuryContracts).not.toHaveBeenCalled()
     expect(loadTreasurySigners).not.toHaveBeenCalled()
+  })
+
+  it('refuses the registry creator once a recovery replaced them, writing nothing', async () => {
+    loadTreasurySigners.mockResolvedValue(new Set([SIGNER]))
+    readOnChainOwner.mockResolvedValue(SIGNER)
+    expect((await del()).status).toBe(403)
+    expect((await put()).status).toBe(403)
+    expect(deleteContact).not.toHaveBeenCalled()
+    expect(upsertContacts).not.toHaveBeenCalled()
+  })
+
+  it('refuses the creator when the chain cannot be read, writing nothing', async () => {
+    loadTreasurySigners.mockRejectedValue(new Error('rpc down'))
+    expect((await del()).status).toBe(502)
+    expect(deleteContact).not.toHaveBeenCalled()
   })
 
   it('deletes a guardian contact for the owner', async () => {

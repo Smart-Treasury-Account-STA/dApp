@@ -4,6 +4,7 @@ import { POST } from '@/app/api/relayer/jobs/route'
 import { requireTreasuryAccess } from '@/lib/relayer/auth'
 import { enqueueRelayerJob } from '@/lib/relayer/executor'
 import { RelayerConfigError } from '@/lib/relayer/limits'
+import { queueRefusal } from '@/lib/relayer/queueRefusal'
 
 vi.mock('@/lib/relayer/executor', () => ({ enqueueRelayerJob: vi.fn() }))
 vi.mock('@/lib/relayer/auth', () => ({
@@ -40,7 +41,7 @@ beforeEach(() => {
 describe('POST /api/relayer/jobs', () => {
   it("answers a refusal with its own message (the user's to act on)", async () => {
     enqueueMock.mockRejectedValue(
-      new Error('This treasury already has 10 active relayer jobs.')
+      queueRefusal('This treasury already has 10 active relayer jobs.')
     )
 
     const response = await POST(request())
@@ -48,6 +49,51 @@ describe('POST /api/relayer/jobs', () => {
     expect(response.status).toBe(400)
     expect(await response.json()).toEqual({
       error: 'This treasury already has 10 active relayer jobs.',
+    })
+  })
+
+  it('answers any other failure with a generic 502, its text logged only', async () => {
+    const failure = new Error(
+      'connect ECONNREFUSED https://rpc.example/?key=secret'
+    )
+    enqueueMock.mockRejectedValue(failure)
+
+    const response = await POST(request())
+
+    expect(response.status).toBe(502)
+    expect(await response.json()).toEqual({
+      error: 'Could not queue the schedule. Try again.',
+    })
+    expect(console.error).toHaveBeenCalledWith(
+      'Could not queue the schedule.',
+      failure
+    )
+  })
+
+  it("keeps an RPC failure's text out even when it says Unauthorized", async () => {
+    const failure = new Error(
+      '401 Unauthorized: https://rpc.example/?key=secret'
+    )
+    vi.mocked(requireTreasuryAccess).mockRejectedValue(failure)
+
+    const response = await POST(request())
+
+    expect(response.status).toBe(502)
+    expect(await response.json()).toEqual({
+      error: 'Could not queue the schedule. Try again.',
+    })
+  })
+
+  it('answers 401 with the access check its own refusal', async () => {
+    vi.mocked(requireTreasuryAccess).mockRejectedValue(
+      new Error('Unauthorized relayer request.')
+    )
+
+    const response = await POST(request())
+
+    expect(response.status).toBe(401)
+    expect(await response.json()).toEqual({
+      error: 'Unauthorized relayer request.',
     })
   })
 

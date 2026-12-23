@@ -144,6 +144,17 @@ describe('decodeSignedEnvelope', () => {
     )
   })
 
+  it('returns its source and the addresses it carries authorization from', () => {
+    const tx = callEnvelope('execute_transfer_payment', transferArgs, {
+      source: DEST,
+      authorizers: [SA, DEST_2],
+    })
+    expect(decodeSignedEnvelope(tx.toXDR(), PASSPHRASE)).toMatchObject({
+      source: DEST,
+      authorizers: [SA, DEST_2],
+    })
+  })
+
   it('refuses a fee-bump envelope', () => {
     const inner = envelope({ fn: 'f', args: [] })
     const feeBump = TransactionBuilder.buildFeeBumpTransaction(
@@ -178,6 +189,31 @@ describe('decodeTransactionEnvelope', () => {
       contractId: 'CAD7MC644EC3HU3QHWUFM66N3BJD4V6AA32ANNGOZGLBSSRCOKKOWACC',
       functionName: 'propose_threshold_change',
     })
+  })
+
+  it('returns its source and the addresses it carries authorization from', () => {
+    const tx = callEnvelope('execute_transfer_payment', transferArgs, {
+      source: DEST,
+      authorizers: [SA, DEST_2],
+    })
+    expect(
+      decodeTransactionEnvelope(tx.toEnvelope(), PASSPHRASE)
+    ).toMatchObject({ source: DEST, authorizers: [SA, DEST_2] })
+  })
+
+  it("names a fee-bump's inner source, never the account that paid its fee", () => {
+    const inner = callEnvelope('execute_transfer_payment', transferArgs, {
+      source: DEST,
+    })
+    const feeBump = TransactionBuilder.buildFeeBumpTransaction(
+      DEST_2,
+      '200',
+      inner,
+      PASSPHRASE
+    )
+    expect(
+      decodeTransactionEnvelope(feeBump.toEnvelope(), PASSPHRASE)
+    ).toMatchObject({ source: DEST, authorizers: [SA] })
   })
 
   it('reads the inner call of a fee-bump transaction', () => {

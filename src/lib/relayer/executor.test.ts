@@ -26,6 +26,7 @@ import {
 import { readExecutorBalanceXlm } from '@/lib/relayer/executorBalance'
 import { EXECUTING_LEASE_MS } from '@/lib/relayer/jobStatus'
 import { RelayerConfigError } from '@/lib/relayer/limits'
+import { isQueueRefusal } from '@/lib/relayer/queueRefusal'
 import { readIntentRegistryExecutor } from '@/lib/relayer/registryExecutor'
 import { dueLedgerFor } from '@/lib/relayer/schedule'
 import {
@@ -1816,6 +1817,47 @@ describe('queue-time limits on the shared relayer (F10)', () => {
       enqueueRelayerJob(SMART_ACCOUNT_ID, INTENT_ID)
     ).rejects.toThrow(/already has 10 active relayer jobs/)
     expect(createRelayerJobMock).not.toHaveBeenCalled()
+  })
+
+  it("tags each refusal as the user's to read, and nothing else", async () => {
+    getRelayerJobMock.mockResolvedValue(null)
+    const refusalOf = async (setup: () => void) => {
+      setup()
+      return enqueueRelayerJob(SMART_ACCOUNT_ID, INTENT_ID).then(
+        () => null,
+        (error: unknown) => error
+      )
+    }
+    const refusals = [
+      await refusalOf(() => readScheduledIntentMock.mockResolvedValue(null)),
+      await refusalOf(() =>
+        readScheduledIntentMock.mockResolvedValue({ cancelled: true })
+      ),
+      await refusalOf(() =>
+        readScheduledIntentMock.mockResolvedValue({
+          ...intent,
+          interval_ledgers: 0,
+        })
+      ),
+      await refusalOf(() => {
+        readScheduledIntentMock.mockResolvedValue(intent)
+        readIntentRegistryExecutorMock.mockResolvedValue(
+          'GOTHEREXECUTOR000000000000000000000000000000000000000'
+        )
+      }),
+      await refusalOf(() => {
+        readIntentRegistryExecutorMock.mockResolvedValue(EXECUTOR_PUBLIC_KEY)
+        countActiveJobsMock.mockResolvedValue(10)
+      }),
+    ]
+    expect(refusals.map(isQueueRefusal)).toEqual([true, true, true, true, true])
+
+    readScheduledIntentMock.mockRejectedValue(
+      new Error('connect ECONNREFUSED https://rpc.example/?key=secret')
+    )
+    const failure = await refusalOf(() => undefined)
+    expect(failure).toBeInstanceOf(Error)
+    expect(isQueueRefusal(failure)).toBe(false)
   })
 
   it('queues below the cap, from what the chain says', async () => {

@@ -54,6 +54,23 @@ export function relayerConfigErrorResponse(error: RelayerConfigError) {
   )
 }
 
+/**
+ * Whether the shared relayer pays a schedule of this shape: a one-off, or a
+ * recurring schedule whose payments are at least `minIntervalLedgers`
+ * apart. Closer ones could all fall due at once, and at 0 the contract
+ * skips its cadence check altogether (F10). Queueing refuses the rest, and
+ * Upcoming lists them as not served.
+ */
+export function relayerServesInterval(
+  schedule: { maxExecutions: number; intervalLedgers: number },
+  minIntervalLedgers: number
+) {
+  return (
+    schedule.maxExecutions <= 1 ||
+    schedule.intervalLedgers >= minIntervalLedgers
+  )
+}
+
 type Env = Record<string, string | undefined>
 
 function setting(env: Env, name: string) {

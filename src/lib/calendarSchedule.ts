@@ -46,6 +46,16 @@ export const FASTEST_CLOSE_SECONDS = 2.5
 /** How long the window stays open after the last planned date. */
 export const END_GRACE_SECONDS = 7 * 86_400
 
+/**
+ * How much later than its first child can come due on chain a plan's first
+ * date may be: room for the time between projecting a plan and checking
+ * its landed intent (minutes, a few hours at most), and under half the
+ * smallest move a plan can make (a day, 23 h across a DST change). With
+ * the interval it must match exactly, a plan cannot be moved off the dates
+ * its intent was projected from.
+ */
+export const PLAN_START_SLACK_SECONDS = 12 * 3_600
+
 /** At most ten years of weekly payments. */
 export const MAX_PLANNED_PAYMENTS = 520
 
@@ -204,6 +214,20 @@ function ledgersWithin(ms: number, seconds: number) {
   return Math.floor(ms / 1000 / seconds)
 }
 
+/** The interval a plan's dates need: the ledgers that close within its
+ * shortest gap even at the slowest close time; 0 for a single payment. */
+function planIntervalLedgers(instants: Date[]) {
+  if (instants.length < 2) return 0
+  let shortestGapMs = Number.POSITIVE_INFINITY
+  for (let index = 1; index < instants.length; index += 1) {
+    shortestGapMs = Math.min(
+      shortestGapMs,
+      instants[index].getTime() - instants[index - 1].getTime()
+    )
+  }
+  return ledgersWithin(shortestGapMs, SLOWEST_CLOSE_SECONDS)
+}
+
 /**
  * Projects a calendar plan to the intent to sign, from the latest ledger.
  * Throws when the plan is invalid or its first date is not in the future.
@@ -223,15 +247,7 @@ export function projectSchedule(
     clock.ledger +
     ledgersWithin(instants[0].getTime() - now, SLOWEST_CLOSE_SECONDS)
 
-  let shortestGapMs = Number.POSITIVE_INFINITY
-  for (let index = 1; index < instants.length; index += 1) {
-    shortestGapMs = Math.min(
-      shortestGapMs,
-      instants[index].getTime() - instants[index - 1].getTime()
-    )
-  }
-  const intervalLedgers =
-    maxExecutions > 1 ? ledgersWithin(shortestGapMs, SLOWEST_CLOSE_SECONDS) : 0
+  const intervalLedgers = planIntervalLedgers(instants)
 
   const last = instants[instants.length - 1].getTime()
   const endLedger =
@@ -250,9 +266,12 @@ export function projectSchedule(
  *
  * The plan decides when the relayer releases each child, so it must not
  * be able to hold a child past the window, nor promise a date the chain
- * cannot meet: the count must equal `max_executions`, each child must come
- * due by its date at the slowest close time, and the window must stay open
- * to the last date at the fastest.
+ * cannot meet, nor be moved off the dates the intent was projected from:
+ * the count must equal `max_executions` and the interval the one its dates
+ * need (as `projectSchedule` derives it), each child must come due by its
+ * date at the slowest close time, the first date must follow that by at
+ * most `PLAN_START_SLACK_SECONDS`, and the window must stay open to the
+ * last date at the fastest.
  */
 export function checkScheduleAgainstPlan(
   plan: CalendarPlan,
@@ -271,6 +290,10 @@ export function checkScheduleAgainstPlan(
 
   const now = clock.closeTime.getTime()
   const instants = plannedInstants(plan, count)
+  const interval = planIntervalLedgers(instants)
+  if (intent.intervalLedgers !== interval) {
+    return `The intent's payments are ${intent.intervalLedgers} ledgers apart; the plan's dates need ${interval}.`
+  }
   for (let index = 0; index < instants.length; index += 1) {
     const due = intent.startLedger + index * intent.intervalLedgers
     const latestArrival =
@@ -278,6 +301,14 @@ export function checkScheduleAgainstPlan(
     if (latestArrival > instants[index].getTime()) {
       return `Payment ${index + 1} may come due on chain after its planned date.`
     }
+  }
+  const firstArrival =
+    now +
+    Math.max(0, intent.startLedger - clock.ledger) *
+      SLOWEST_CLOSE_SECONDS *
+      1000
+  if (instants[0].getTime() - firstArrival > PLAN_START_SLACK_SECONDS * 1000) {
+    return 'Payment 1 is planned more than 12 hours after it comes due on chain.'
   }
 
   const earliestClose =

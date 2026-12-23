@@ -300,3 +300,115 @@ describe('checkScheduleAgainstPlan', () => {
     ).toBe('The end date must not be before the first payment date.')
   })
 })
+
+describe('checkScheduleAgainstPlan: the plan is pinned to its intent', () => {
+  // Read at the projection clock, then landing minutes later on ledgers
+  // that closed 5 s apart, and 2.5 s apart (the fastest).
+  const readings = (clock: LedgerClockReading) => [
+    clock,
+    {
+      ledger: clock.ledger + 120,
+      closeTime: new Date(clock.closeTime.getTime() + 120 * 5_000),
+    },
+    {
+      ledger: clock.ledger + 360,
+      closeTime: new Date(clock.closeTime.getTime() + 360 * 2_500),
+    },
+  ]
+  const intentOf = (projection: ReturnType<typeof projectSchedule>) => ({
+    startLedger: projection.startLedger,
+    intervalLedgers: projection.intervalLedgers,
+    maxExecutions: projection.maxExecutions,
+    endLedger: projection.endLedger,
+  })
+  const plans: [string, CalendarPlan][] = [
+    [
+      'a one-off',
+      { frequency: 'once', firstDate: '2027-01-20', endDate: null },
+    ],
+    [
+      'a weekly plan across the spring DST change',
+      { frequency: 'weekly', firstDate: '2027-03-01', endDate: '2027-03-29' },
+    ],
+    [
+      'a monthly plan over 12 months',
+      { frequency: 'monthly', firstDate: '2027-01-31', endDate: '2027-12-31' },
+    ],
+  ]
+
+  it.each(plans)(
+    'accepts %s as projected, read then and minutes later',
+    (_, plan) => {
+      const intent = intentOf(projectSchedule(plan, CLOCK))
+      for (const reading of readings(CLOCK)) {
+        expect(checkScheduleAgainstPlan(plan, intent, reading)).toBeNull()
+      }
+    }
+  )
+
+  const movedADay: CalendarPlan[] = [
+    { frequency: 'once', firstDate: '2027-01-21', endDate: null },
+    { frequency: 'weekly', firstDate: '2027-03-02', endDate: '2027-03-30' },
+    { frequency: 'monthly', firstDate: '2027-02-01', endDate: '2028-01-01' },
+  ]
+
+  it.each(plans.map(([name, plan], index) => [name, plan, movedADay[index]]))(
+    'refuses %s moved a day later, read then and minutes later',
+    (_, plan, moved) => {
+      const intent = intentOf(projectSchedule(plan, CLOCK))
+      for (const reading of readings(CLOCK)) {
+        expect(checkScheduleAgainstPlan(moved, intent, reading)).toBe(
+          'Payment 1 is planned more than 12 hours after it comes due on chain.'
+        )
+      }
+    }
+  )
+
+  it('accepts the first date at the end of the slack, and refuses it a second later', () => {
+    const plan: CalendarPlan = {
+      frequency: 'once',
+      firstDate: '2027-01-20',
+      endDate: null,
+    }
+    const intent = intentOf(projectSchedule(plan, CLOCK))
+    const firstDate = newYorkMidnight('2027-01-20').getTime()
+    const startArrival = arrival(intent.startLedger, SLOWEST_CLOSE_SECONDS)
+    const slack = 12 * 3_600_000
+    // Read on a clock whose ledger arrival leaves exactly the slack.
+    const atEdge = {
+      ledger: CLOCK.ledger,
+      closeTime: new Date(
+        CLOCK.closeTime.getTime() + (firstDate - slack - startArrival)
+      ),
+    }
+    expect(checkScheduleAgainstPlan(plan, intent, atEdge)).toBeNull()
+    const pastEdge = {
+      ledger: CLOCK.ledger,
+      closeTime: new Date(atEdge.closeTime.getTime() - 1_000),
+    }
+    expect(checkScheduleAgainstPlan(plan, intent, pastEdge)).toBe(
+      'Payment 1 is planned more than 12 hours after it comes due on chain.'
+    )
+  })
+
+  it("refuses an intent whose interval is not the plan's", () => {
+    const plan: CalendarPlan = {
+      frequency: 'weekly',
+      firstDate: '2027-03-01',
+      endDate: '2027-03-29',
+    }
+    const projection = projectSchedule(plan, CLOCK)
+    expect(
+      checkScheduleAgainstPlan(
+        plan,
+        {
+          ...intentOf(projection),
+          intervalLedgers: projection.intervalLedgers - 1,
+        },
+        CLOCK
+      )
+    ).toBe(
+      `The intent's payments are ${projection.intervalLedgers - 1} ledgers apart; the plan's dates need ${projection.intervalLedgers}.`
+    )
+  })
+})

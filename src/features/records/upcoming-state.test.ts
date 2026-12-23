@@ -11,6 +11,7 @@ import {
   occurrencePaymentText,
   queueWording,
   scheduleFrequencyText,
+  scheduleNote,
   shortfalls,
   upcomingCards,
   upcomingDate,
@@ -74,6 +75,8 @@ function schedule(overrides: Partial<UpcomingSchedule> = {}): UpcomingSchedule {
     startLedger: 100,
     endLedger: 2_000_000,
     queued: true,
+    notServed: false,
+    truncated: false,
     next: { sequence: 5, at: '2026-12-05T05:00:00.000Z', estimated: false },
     ...overrides,
   }
@@ -372,5 +375,31 @@ describe('queueWording', () => {
         'This schedule has no saved dates: the relayer will send each payment as soon as the network allows, which can be a few days before the dates shown.',
       success: 'The relayer sends each payment as soon as the network allows.',
     })
+  })
+})
+
+describe('scheduleNote', () => {
+  it('says nothing of a schedule the relayer serves in full', () => {
+    expect(scheduleNote(schedule(), 7)).toBeNull()
+  })
+
+  it('says the relayer does not pay a schedule it does not serve', () => {
+    expect(scheduleNote(schedule({ notServed: true }), 3)).toBe(
+      "Not paid by this app's relayer"
+    )
+  })
+
+  it('says how many payments are listed when the list is cut', () => {
+    expect(scheduleNote(schedule({ truncated: true }), 520)).toBe(
+      'Only the first 520 payments are listed'
+    )
+  })
+
+  it('says both when both hold', () => {
+    expect(
+      scheduleNote(schedule({ notServed: true, truncated: true }), 520)
+    ).toBe(
+      "Not paid by this app's relayer · Only the first 520 payments are listed"
+    )
   })
 })

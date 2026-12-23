@@ -24,6 +24,9 @@ vi.mock('@/lib/treasuryRegistry/resolveContracts', () => ({
   resolveTreasuryContracts,
 }))
 
+const readOnChainOwner = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/payments/chain', () => ({ readOnChainOwner }))
+
 const ID = 'CB27DZEFUL4RUZGEXB3SBMVN4W5LXYSGDAPI6VSIS5OT7UC2XDULRYLZ'
 const OWNER = 'GB2KHXT4JHCUZW5I3ILKEJMIAHPIKT5AKNSUCWUILNMQHIXRAOL5EQ4T'
 const SIGNER = 'GCCPEHVEREZWAZ4W63HZLBLAO2IKNLDXX5NZNYXIWH4ZNBY7KZOULIN6'
@@ -55,7 +58,7 @@ beforeEach(() => {
   getTreasury.mockResolvedValue({ smartAccountId: ID, ownerAddress: OWNER })
   readRelayerSessionSubject.mockReturnValue(OWNER)
   resolveTreasuryContracts.mockResolvedValue({ smartAccount: ID })
-  loadTreasurySigners.mockResolvedValue(new Set([SIGNER]))
+  loadTreasurySigners.mockResolvedValue(new Set([OWNER, SIGNER]))
   details.getTreasuryName.mockResolvedValue('Ops')
   details.listContacts.mockResolvedValue(contacts)
   details.upsertContacts.mockResolvedValue('stored')
@@ -77,11 +80,20 @@ describe('GET /details', () => {
     expect((await get()).status).toBe(403)
   })
 
-  it('returns name and contacts to the owner without touching the chain', async () => {
+  it('returns name and contacts to the creator who still signs on chain', async () => {
     const response = await get()
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual({ name: 'Ops', contacts })
-    expect(loadTreasurySigners).not.toHaveBeenCalled()
+    expect(loadTreasurySigners).toHaveBeenCalledWith({ smartAccount: ID })
+  })
+
+  it('returns neither name nor contacts to the creator a recovery replaced', async () => {
+    loadTreasurySigners.mockResolvedValue(new Set([SIGNER]))
+    readOnChainOwner.mockResolvedValue(SIGNER)
+    const response = await get()
+    expect(response.status).toBe(403)
+    expect(details.listContacts).not.toHaveBeenCalled()
+    expect(details.getTreasuryName).not.toHaveBeenCalled()
   })
 
   it('signer session reads name but no contacts', async () => {

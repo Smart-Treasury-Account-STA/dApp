@@ -7,6 +7,7 @@ import {
   RelayerConfigError,
   relayerConfigErrorResponse,
 } from '@/lib/relayer/limits'
+import { isQueueRefusal } from '@/lib/relayer/queueRefusal'
 import {
   listRelayerJobs,
   listRelayerJobsForTreasury,
@@ -81,12 +82,25 @@ export async function POST(request: Request) {
     if (error instanceof RelayerConfigError) {
       return relayerConfigErrorResponse(error)
     }
+    // A refusal is written for the user (its interval, the job cap, the
+    // executor); any other failure is logged, since its text can carry an
+    // RPC URL with a provider key.
+    if (isQueueRefusal(error)) {
+      return NextResponse.json({ error: error.message }, { status: 400 })
+    }
+    // The access check's own refusals (lib/relayer/auth.ts), by their
+    // prefix: an RPC error that merely mentions "Unauthorized" is not one.
     const message = errorMessage(error)
-    const status = message.includes('Unauthorized')
-      ? 401
-      : message.includes('RELAYER_ADMIN_TOKEN')
-        ? 503
-        : 400
-    return NextResponse.json({ error: message }, { status })
+    if (message.startsWith('Unauthorized relayer request')) {
+      return NextResponse.json({ error: message }, { status: 401 })
+    }
+    if (message.startsWith('RELAYER_ADMIN_TOKEN must be configured')) {
+      return NextResponse.json({ error: message }, { status: 503 })
+    }
+    console.error('Could not queue the schedule.', error)
+    return NextResponse.json(
+      { error: 'Could not queue the schedule. Try again.' },
+      { status: 502 }
+    )
   }
 }

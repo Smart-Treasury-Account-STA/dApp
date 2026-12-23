@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 
 import { loadTreasurySigners } from '@/lib/auth/treasuryAccess'
+import { holdsTreasuryOnChain } from '@/lib/auth/treasuryHolder'
 import { readRelayerSessionSubject } from '@/lib/relayer/auth'
 import { resolveTreasuryContracts } from '@/lib/treasuryRegistry/resolveContracts'
 import { getTreasury } from '@/lib/treasuryRegistry/store'
@@ -10,20 +11,26 @@ export type DetailsRole = 'none-session' | 'owner' | 'signer' | 'forbidden'
 
 /**
  * What a session may do with a treasury's off-chain details. The owner is
- * decided from the registry row alone; `isSigner` (an RPC read) is only
- * asked for someone else who does hold a session.
+ * the registry's creator while they still hold the treasury on chain
+ * (`creatorHolds`); one a recovery replaced is no one's signer either.
+ * `isSigner` is asked only of someone else. Both are RPC reads: a failed
+ * one throws, and is never read as a role.
  */
 export async function detailsRole({
   subject,
   ownerAddress,
   isSigner,
+  creatorHolds,
 }: {
   subject: string | null
   ownerAddress: string
   isSigner: () => Promise<boolean>
+  creatorHolds: () => Promise<boolean>
 }): Promise<DetailsRole> {
   if (subject === null) return 'none-session'
-  if (subject === ownerAddress) return 'owner'
+  if (subject === ownerAddress) {
+    return (await creatorHolds()) ? 'owner' : 'forbidden'
+  }
   return (await isSigner()) ? 'signer' : 'forbidden'
 }
 
@@ -70,11 +77,16 @@ export async function authorizeDetails(
       subject,
       ownerAddress: treasury.ownerAddress,
       isSigner: async () => {
-        // An owner-only route never needs the chain: a non-owner is refused.
+        // An owner-only route needs no chain for anyone but the creator.
         if (!allow.includes('signer')) return false
         const contracts = await resolveTreasuryContracts(smartAccountId)
         return (await loadTreasurySigners(contracts)).has(subject)
       },
+      creatorHolds: async () =>
+        holdsTreasuryOnChain(
+          await resolveTreasuryContracts(smartAccountId),
+          subject
+        ),
     })
   } catch (error) {
     // The cause can carry an RPC URL with a provider key: log, don't send.

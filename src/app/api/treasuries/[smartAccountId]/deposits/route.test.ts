@@ -68,7 +68,7 @@ beforeEach(async () => {
   await harness.db.delete(treasuries)
   await harness.db.insert(treasuries).values(treasuryRow())
   readRelayerSessionSubject.mockReturnValue(OWNER)
-  loadTreasurySigners.mockResolvedValue(new Set([SIGNER]))
+  loadTreasurySigners.mockResolvedValue(new Set([OWNER, SIGNER]))
 })
 
 const activity = () => harness.db.select().from(treasuryActivity)

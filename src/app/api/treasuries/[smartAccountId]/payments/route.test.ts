@@ -107,7 +107,7 @@ describe('POST /payments', () => {
     const response = await post({ signedEnvelopeXdr: envelope.toXDR() })
     expect(response.status).toBe(403)
     expect(await response.json()).toEqual({
-      error: 'Only a signer of this treasury can record its payments.',
+      error: 'You are not allowed to use this treasury.',
     })
     expect(await orders()).toHaveLength(0)
   })
@@ -135,6 +135,17 @@ describe('POST /payments', () => {
       createdTxHash: hashOf(envelope),
       reference: null,
     })
+  })
+
+  it('reads the signers once a post, for the creator and for a signer', async () => {
+    for (const subject of [OWNER, SIGNER]) {
+      loadTreasurySigners.mockClear()
+      readRelayerSessionSubject.mockReturnValue(subject)
+      expect((await post({ signedEnvelopeXdr: envelope.toXDR() })).status).toBe(
+        200
+      )
+      expect(loadTreasurySigners).toHaveBeenCalledTimes(1)
+    }
   })
 
   it("refuses a signer's reference with 403, writing nothing", async () => {
@@ -182,34 +193,52 @@ describe('POST /payments', () => {
     })
   })
 
-  it("stores a signer's calendar plan; the reference stays the creator's", async () => {
-    readRelayerSessionSubject.mockReturnValue(SIGNER)
+  describe('a calendar plan', () => {
     const clock = { ledger: LEDGER, closeTime: new Date(CLOSED_AT * 1000) }
-    readLatestLedgerMock.mockResolvedValue(clock)
     const plan = {
       frequency: 'weekly' as const,
       firstDate: '2027-01-04',
       endDate: '2027-01-25',
     }
     const projection = projectSchedule(plan, clock)
-    const schedule = scheduleEnvelope({
+    const fields = {
       startLedger: projection.startLedger,
       endLedger: projection.endLedger,
       intervalLedgers: projection.intervalLedgers,
       maxExecutions: projection.maxExecutions,
+    }
+
+    beforeEach(() => {
+      readRelayerSessionSubject.mockReturnValue(SIGNER)
+      readLatestLedgerMock.mockResolvedValue(clock)
     })
 
-    const response = await post({ signedEnvelopeXdr: schedule.toXDR(), plan })
-
-    expect(response.status).toBe(200)
-    expect((await response.json()).order).toMatchObject({
-      createdBy: SIGNER,
-      reference: null,
+    it('ignores the plan of a signer who did not sign the schedule, recording it without one', async () => {
+      const schedule = scheduleEnvelope(fields)
+      const response = await post({ signedEnvelopeXdr: schedule.toXDR(), plan })
+      expect(response.status).toBe(200)
+      const [row] = await orders()
+      expect(row).toMatchObject({ planFrequency: null, planFirstDate: null })
     })
-    const [row] = await orders()
-    expect(row).toMatchObject({
-      planFrequency: 'weekly',
-      planFirstDate: '2027-01-04',
+
+    it("stores the plan of the signer who signed it; the reference stays the creator's", async () => {
+      const schedule = scheduleEnvelope(fields, {
+        source: SIGNER,
+        authorizers: [SA, SIGNER],
+      })
+
+      const response = await post({ signedEnvelopeXdr: schedule.toXDR(), plan })
+
+      expect(response.status).toBe(200)
+      expect((await response.json()).order).toMatchObject({
+        createdBy: SIGNER,
+        reference: null,
+      })
+      const [row] = await orders()
+      expect(row).toMatchObject({
+        planFrequency: 'weekly',
+        planFirstDate: '2027-01-04',
+      })
     })
   })
 

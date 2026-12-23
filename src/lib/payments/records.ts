@@ -1,16 +1,14 @@
 import type { rpc, xdr } from '@stellar/stellar-sdk'
 
 import { STELLAR_CONFIG } from '@/config'
-import { loadTreasurySigners } from '@/lib/auth/treasuryAccess'
+import { holdsTreasuryOnChain } from '@/lib/auth/treasuryHolder'
 import { checkScheduleAgainstPlan } from '@/lib/calendarSchedule'
 import type { CalendarPlan, LedgerClockReading } from '@/lib/calendarSchedule'
-import { errorMessage } from '@/lib/errorMessage'
 import {
   fetchTransaction,
   readIntent,
   readLatestLedger,
   readNonceUsed,
-  readOnChainOwner,
 } from '@/lib/payments/chain'
 import {
   assetRuleOf,
@@ -35,6 +33,7 @@ import {
   normalizeIntentId,
   noteOrderUnsettled,
   recordClaim,
+  setOrderPlan,
   setOrderStatus,
   upsertActivity,
 } from '@/lib/payments/store'
@@ -49,11 +48,12 @@ import type {
   TreasuryContracts,
   TreasuryFact,
 } from '@/lib/payments/treasuryEvents'
-import type { PaymentRecord } from '@/lib/payments/types'
+import type { PaymentRecord, StoredPlan } from '@/lib/payments/types'
 import {
   blockCancelledRelayerJob,
   enqueueRelayerJob,
 } from '@/lib/relayer/executor'
+import { isQueueRefusal } from '@/lib/relayer/queueRefusal'
 import { supportedTokens } from '@/lib/tokens'
 import { toContractSet } from '@/lib/treasuryRegistry/types'
 import type { TreasuryRecord } from '@/lib/treasuryRegistry/types'
@@ -88,6 +88,10 @@ const NOT_FOUND =
 export type OrderAuthor = {
   /** The session's address; it must be a signer of the treasury on chain. */
   address: string
+  /** True only when this very request has just found `address` holding the
+   * treasury on chain (`authorizeDetails` as owner or signer): the check is
+   * not made a second time. */
+  heldOnChain?: boolean
 }
 
 export type RecordOrderOptions = {
@@ -192,12 +196,8 @@ function storedFields(order: PaymentRecord): OrderFields {
 /** The author must be a signer or the owner of the treasury on chain now;
  * the registry's creator included, since a recovery can replace them. */
 async function requireSigner(treasury: TreasuryRecord, author: OrderAuthor) {
-  const contracts = contractSet(treasury)
-  const signers = await loadTreasurySigners(contracts)
-  if (
-    !signers.has(author.address) &&
-    (await readOnChainOwner(contracts)) !== author.address
-  ) {
+  if (author.heldOnChain === true) return
+  if (!(await holdsTreasuryOnChain(contractSet(treasury), author.address))) {
     throw verificationError(
       'Only a signer of this treasury can record its payments.',
       403
@@ -206,11 +206,52 @@ async function requireSigner(treasury: TreasuryRecord, author: OrderAuthor) {
 }
 
 /**
+ * Whether the author may set the plan of the schedule a transaction makes
+ * (user, 2026-12-21): its verified author -- the transaction's source, or
+ * an address it carries authorization from (the app's Entry B credits the
+ * signing wallet) -- or the treasury's owner, its creator, whom
+ * `requireSigner` has found holding it. Anyone else's plan is ignored,
+ * unchecked: the order is recorded as it would be without one.
+ */
+function mayPlan(
+  treasury: TreasuryRecord,
+  author: OrderAuthor,
+  authored: { source: string; authorizers: readonly string[] }
+) {
+  return (
+    author.address === treasury.ownerAddress ||
+    author.address === authored.source ||
+    authored.authorizers.includes(author.address)
+  )
+}
+
+/**
+ * The order of transaction `txHash` with the plan an author `mayPlan`
+ * sent, replacing whatever plan someone else set. The store only fills an
+ * empty plan; this is the one write that replaces it.
+ */
+async function withPlan(
+  order: PaymentRecord,
+  plan: StoredPlan | null,
+  txHash: string
+) {
+  if (
+    plan === null ||
+    order.createdTxHash !== txHash ||
+    (order.plan?.frequency === plan.frequency &&
+      order.plan.firstDate === plan.firstDate)
+  ) {
+    return order
+  }
+  return setOrderPlan(order.id, plan)
+}
+
+/**
  * The plan a schedule carries, checked against its intent and a clock. It
- * is operational, not private: any author already verified as a signer or
- * the owner may set it, as long as the intent honours it, and the relayer
- * then holds each child to its planned 00:00 New York. Only the reference
- * is the creator's.
+ * is operational, not private: its verified author or the owner may set it
+ * (`mayPlan`), as long as the intent honours it, and the relayer then holds
+ * each child to its planned 00:00 New York. Only the reference is the
+ * creator's.
  */
 function checkedPlan(
   order: DecodedOrder,
@@ -249,15 +290,28 @@ function paymentActivity(order: PaymentRecord) {
   }
 }
 
+/**
+ * Hands a confirmed schedule to the relayer. A refusal the user can act on
+ * keeps its message; any other failure (an RPC, the database, the relayer's
+ * configuration) is logged and answered with a generic one, since its text
+ * can carry a provider URL with its key.
+ */
 async function queueSchedule(order: PaymentRecord): Promise<QueueOutcome> {
   if (!order.intentId || !isSchedule(order)) return null
   try {
     await enqueueRelayerJob(order.smartAccountId, order.intentId)
     return { queued: true }
   } catch (error) {
-    return { queued: false, message: errorMessage(error) }
+    if (isQueueRefusal(error)) return { queued: false, message: error.message }
+    console.error(
+      `Could not queue schedule ${order.intentId} of ${order.smartAccountId}.`,
+      error
+    )
+    return { queued: false, message: QUEUE_FAILED }
   }
 }
+
+const QUEUE_FAILED = 'Could not queue the schedule. Try again.'
 
 /** A transaction the chain included, and when. */
 export type Landing = { txHash: string; ledger: number; at: Date }
@@ -357,26 +411,34 @@ export async function recordSignedOrder(
     throw verificationError('The signed envelope has already expired.')
   }
   await requireSigner(treasury, author)
-  const storedPlan = await checkedPlan(decoded, plan, readLatestLedger)
+  const storedPlan = await checkedPlan(
+    decoded,
+    mayPlan(treasury, author, envelope) ? plan : null,
+    readLatestLedger
+  )
 
   // A nonce or intent the chain already used under another transaction:
   // this envelope can never land.
   const used = await getOrderByKey(treasury.smartAccountId, decoded)
   if (used && used.createdTxHash === envelope.hash) {
     // Confirmed already, from the chain alone when this post comes after
-    // a settle: fill what only the post carries. Filled, never replaced.
-    if ((reference && !used.reference) || (storedPlan && !used.plan)) {
-      const filled = await confirmOrder({
-        smartAccountId: treasury.smartAccountId,
-        ...decoded,
-        reference,
-        plan: storedPlan,
-        createdTxHash: envelope.hash,
-        createdBy: author.address,
-      })
-      return { order: filled, queue: null }
+    // a settle: fill what only the post carries. The reference is filled,
+    // never replaced; the plan, from its author, replaces any other.
+    const filled =
+      (reference && !used.reference) || (storedPlan && !used.plan)
+        ? await confirmOrder({
+            smartAccountId: treasury.smartAccountId,
+            ...decoded,
+            reference,
+            plan: storedPlan,
+            createdTxHash: envelope.hash,
+            createdBy: author.address,
+          })
+        : used
+    return {
+      order: await withPlan(filled, storedPlan, envelope.hash),
+      queue: null,
     }
-    return { order: used, queue: null }
   }
   if (used && used.createdTxHash !== null) {
     throw verificationError(
@@ -385,15 +447,19 @@ export async function recordSignedOrder(
     )
   }
 
-  const order = await recordClaim({
-    smartAccountId: treasury.smartAccountId,
-    ...decoded,
-    reference,
-    plan: storedPlan,
-    createdTxHash: envelope.hash,
-    validUntil: envelope.validUntil,
-    createdBy: author.address,
-  })
+  const order = await withPlan(
+    await recordClaim({
+      smartAccountId: treasury.smartAccountId,
+      ...decoded,
+      reference,
+      plan: storedPlan,
+      createdTxHash: envelope.hash,
+      validUntil: envelope.validUntil,
+      createdBy: author.address,
+    }),
+    storedPlan,
+    envelope.hash
+  )
   if (
     !isSchedule(order) &&
     order.status === 'pending' &&
@@ -425,10 +491,8 @@ export async function recordConfirmedOrder(
   await requireSigner(treasury, author)
   const tx = await fetchTransaction(txHash)
   if (tx.status === 'NOT_FOUND') throw verificationError(NOT_FOUND, 404)
-  const { invocation, validUntil } = decodeTransactionEnvelope(
-    tx.envelopeXdr,
-    STELLAR_CONFIG.networkPassphrase
-  )
+  const { invocation, validUntil, source, authorizers } =
+    decodeTransactionEnvelope(tx.envelopeXdr, STELLAR_CONFIG.networkPassphrase)
   const decoded = decodePaymentOrder(invocation, treasury.smartAccountId)
 
   if (tx.status === 'FAILED') {
@@ -456,22 +520,27 @@ export async function recordConfirmedOrder(
   if (!chainShowsOrder(facts, decoded)) {
     throw verificationError(NOT_MADE)
   }
-  const storedPlan = await checkedPlan(decoded, plan, async () => ({
-    ledger: tx.ledger,
-    closeTime: closeTimeOf(tx),
-  }))
-  const order = await recordLanded(
-    treasury,
-    {
-      smartAccountId: treasury.smartAccountId,
-      ...decoded,
-      reference,
-      plan: storedPlan,
-      validUntil,
-      createdBy: author.address,
-    },
-    { txHash, ledger: tx.ledger, at: closeTimeOf(tx) },
-    facts
+  const storedPlan = await checkedPlan(
+    decoded,
+    mayPlan(treasury, author, { source, authorizers }) ? plan : null,
+    async () => ({ ledger: tx.ledger, closeTime: closeTimeOf(tx) })
+  )
+  const order = await withPlan(
+    await recordLanded(
+      treasury,
+      {
+        smartAccountId: treasury.smartAccountId,
+        ...decoded,
+        reference,
+        plan: storedPlan,
+        validUntil,
+        createdBy: author.address,
+      },
+      { txHash, ledger: tx.ledger, at: closeTimeOf(tx) },
+      facts
+    ),
+    storedPlan,
+    txHash
   )
   return { order, queue: await queueSchedule(order) }
 }

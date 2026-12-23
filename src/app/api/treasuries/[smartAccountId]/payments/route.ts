@@ -97,8 +97,11 @@ export async function POST(request: Request, { params }: Params) {
     )
   }
 
+  // authorizeDetails has just found the session holding the treasury on
+  // chain, as its creator or a signer: no second read.
   const author = {
     address: role === 'owner' ? treasury.ownerAddress : subject,
+    heldOnChain: true,
   }
   try {
     const recorded =

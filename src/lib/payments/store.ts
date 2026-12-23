@@ -602,6 +602,24 @@ export async function listLiveScheduleOrders(
   return rows.map(({ payment }) => toPaymentRecord(payment))
 }
 
+/**
+ * Sets a schedule's plan, replacing any it had. Only for a plan its
+ * verified author or the treasury's owner sent (`records.ts`): every other
+ * write of a plan only fills an empty one.
+ */
+export async function setOrderPlan(paymentId: string, plan: StoredPlan) {
+  const [row] = await getDb()
+    .update(payments)
+    .set({
+      planFrequency: plan.frequency,
+      planFirstDate: plan.firstDate,
+      updatedAt: sql`now()`,
+    })
+    .where(eq(payments.id, paymentId))
+    .returning()
+  return toPaymentRecord(row)
+}
+
 /** Marks schedules a round of chain reads found finished. */
 export async function markSchedulesFinished(paymentIds: string[], at: Date) {
   if (paymentIds.length === 0) return

@@ -128,6 +128,22 @@ export function scheduleFrequencyText(schedule: UpcomingSchedule): string {
   return `${text[0].toUpperCase()}${text.slice(1)} · ${schedule.executionCount} of ${schedule.maxExecutions} paid`
 }
 
+/**
+ * The note under a schedule's row when Upcoming cannot show it whole: the
+ * relayer does not pay it (its payments are closer than it allows), or its
+ * list stops at a cap (`listed`, the payments listed). Null otherwise.
+ */
+export function scheduleNote(
+  schedule: Pick<UpcomingSchedule, 'notServed' | 'truncated'>,
+  listed: number
+): string | null {
+  const notes = [
+    schedule.notServed ? "Not paid by this app's relayer" : null,
+    schedule.truncated ? `Only the first ${listed} payments are listed` : null,
+  ].filter((note) => note !== null)
+  return notes.length > 0 ? notes.join(' · ') : null
+}
+
 /** The next-30-days card's Payment: "Weekly · 5 of 11". */
 export function occurrencePaymentText(
   occurrence: Pick<UpcomingOccurrence, 'sequence'>,

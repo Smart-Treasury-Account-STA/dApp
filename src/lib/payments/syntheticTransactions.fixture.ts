@@ -171,6 +171,8 @@ export function authEntry(
 export type EnvelopeOptions = {
   contract?: string
   timeout?: number
+  /** The transaction's source account; a random one by default. */
+  source?: string
   /** The addresses the call carries authorization from; the treasury by
    * default, as the app's payment envelopes do. */
   authorizers?: string[]
@@ -179,9 +181,14 @@ export type EnvelopeOptions = {
 export function callEnvelope(
   fn: string,
   args: xdr.ScVal[],
-  { contract = SA, timeout = 120, authorizers = [SA] }: EnvelopeOptions = {}
+  {
+    contract = SA,
+    timeout = 120,
+    authorizers = [SA],
+    source = SOURCE,
+  }: EnvelopeOptions = {}
 ): Transaction {
-  return new TransactionBuilder(new Account(SOURCE, '1'), {
+  return new TransactionBuilder(new Account(source, '1'), {
     fee: '100',
     networkPassphrase: PASSPHRASE,
   })
@@ -236,23 +243,30 @@ export type IntentFields = {
   maxExecutions: number
 }
 
-export function scheduleEnvelope(fields: IntentFields) {
-  return callEnvelope('create_scheduled_payment', [
-    encodeScheduledIntent({
-      intent_id: Buffer.from(fields.intentId ?? INTENT, 'hex'),
-      asset: USDC,
-      destination: DEST,
-      amount: 3_500_000_000n,
-      start_ledger: fields.startLedger,
-      end_ledger: fields.endLedger,
-      interval_ledgers: fields.intervalLedgers,
-      max_executions: fields.maxExecutions,
-      execution_count: 0,
-      policy_version: 0,
-      adapter: SA,
-      cancelled: false,
-    }),
-  ])
+export function scheduleEnvelope(
+  fields: IntentFields,
+  options: EnvelopeOptions = {}
+) {
+  return callEnvelope(
+    'create_scheduled_payment',
+    [
+      encodeScheduledIntent({
+        intent_id: Buffer.from(fields.intentId ?? INTENT, 'hex'),
+        asset: USDC,
+        destination: DEST,
+        amount: 3_500_000_000n,
+        start_ledger: fields.startLedger,
+        end_ledger: fields.endLedger,
+        interval_ledgers: fields.intervalLedgers,
+        max_executions: fields.maxExecutions,
+        execution_count: 0,
+        policy_version: 0,
+        adapter: SA,
+        cancelled: false,
+      }),
+    ],
+    options
+  )
 }
 
 export type TransactionReply = rpc.Api.GetTransactionResponse

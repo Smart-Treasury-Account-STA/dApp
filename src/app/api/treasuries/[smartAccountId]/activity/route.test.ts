@@ -12,6 +12,7 @@ import { GET } from '@/app/api/treasuries/[smartAccountId]/activity/route'
 import type { Database } from '@/lib/db'
 import { payments, treasuries, treasuryActivity } from '@/lib/db/schema'
 import { createTestDatabase } from '@/lib/db/testing'
+import { readOnChainOwner } from '@/lib/payments/chain'
 import { upsertActivity } from '@/lib/payments/store'
 import {
   OWNER,
@@ -64,7 +65,7 @@ beforeEach(async () => {
   await harness.db.delete(treasuries)
   await harness.db.insert(treasuries).values(treasuryRow())
   readRelayerSessionSubject.mockReturnValue(OWNER)
-  loadTreasurySigners.mockResolvedValue(new Set([SIGNER]))
+  loadTreasurySigners.mockResolvedValue(new Set([OWNER, SIGNER]))
 })
 
 function get(query = '') {
@@ -99,6 +100,34 @@ describe('GET /activity', () => {
       expect((await get()).status).toBe(403)
     }
     expect(loadTreasurySigners).not.toHaveBeenCalled()
+  })
+
+  it('refuses the registry creator once a recovery replaced them as signer and owner', async () => {
+    await seed()
+    loadTreasurySigners.mockResolvedValue(new Set([SIGNER]))
+    vi.mocked(readOnChainOwner).mockResolvedValue(SIGNER)
+    const response = await get()
+    expect(response.status).toBe(403)
+    expect(await response.json()).toEqual({
+      error: 'You are not allowed to use this treasury.',
+    })
+  })
+
+  it('serves the creator who is the on-chain owner but no longer a signer', async () => {
+    await seed()
+    loadTreasurySigners.mockResolvedValue(new Set([SIGNER]))
+    vi.mocked(readOnChainOwner).mockResolvedValue(OWNER)
+    expect((await get()).status).toBe(200)
+  })
+
+  it('refuses the creator when the chain cannot be read', async () => {
+    await seed()
+    loadTreasurySigners.mockRejectedValue(new Error('rpc down'))
+    const response = await get()
+    expect(response.status).toBe(502)
+    expect(await response.json()).toEqual({
+      error: 'Could not check access to this treasury. Try again.',
+    })
   })
 
   it('lists newest first and pages with nextBefore', async () => {

@@ -87,6 +87,7 @@ function build(
     clock: CLOCK,
     now: NOW,
     isCreator: true,
+    minIntervalLedgers: 720,
     ...overrides,
   })
 }
@@ -326,5 +327,112 @@ describe('buildUpcoming', () => {
       [KOFI, true],
       [AMA, false],
     ])
+  })
+})
+
+describe('buildUpcoming: bounded, and never hiding a live schedule', () => {
+  // Due from the next ledger on, an hour (720 ledgers) apart: 520 children
+  // fall within the 30-day horizon.
+  const hourly = (maxExecutions: number, intervalLedgers = 720) =>
+    intent({
+      start_ledger: CLOCK.ledger + 1,
+      end_ledger: CLOCK.ledger + 10_000_000,
+      interval_ledgers: intervalLedgers,
+      max_executions: maxExecutions,
+    })
+
+  it('lists all 520 payments due within the horizon, not truncated', () => {
+    const view = build([{ order: order(), intent: hourly(520) }])
+    expect(view.occurrences).toHaveLength(520)
+    expect(view.occurrences.at(-1)?.sequence).toBe(520)
+    expect(view.schedules[0]).toMatchObject({
+      truncated: false,
+      notServed: false,
+    })
+  })
+
+  it('lists the first 520 of 521 payments due within the horizon, truncated', () => {
+    const view = build([{ order: order(), intent: hourly(521) }])
+    expect(view.occurrences).toHaveLength(520)
+    expect(view.occurrences.at(-1)?.sequence).toBe(520)
+    expect(view.schedules[0]).toMatchObject({
+      maxExecutions: 521,
+      truncated: true,
+    })
+  })
+
+  it('lists a schedule allowing 2^32 - 1 payments, truncated, without walking them all', () => {
+    const started = performance.now()
+    const view = build([{ order: order(), intent: hourly(2 ** 32 - 1) }])
+    expect(performance.now() - started).toBeLessThan(1_000)
+    expect(view.schedules).toHaveLength(1)
+    expect(view.schedules[0]).toMatchObject({
+      maxExecutions: 2 ** 32 - 1,
+      truncated: true,
+      notServed: false,
+      next: { sequence: 1 },
+    })
+    expect(view.occurrences).toHaveLength(520)
+  })
+
+  it('is not truncated when the horizon, not the cap, ends the walk', () => {
+    // A child every ~5.8 days (100,000 ledgers at 5 s).
+    const view = build([
+      { order: order(), intent: hourly(2 ** 32 - 1, 100_000) },
+    ])
+    expect(view.occurrences.map((o) => o.sequence)).toEqual([1, 2, 3, 4, 5, 6])
+    expect(view.schedules[0].truncated).toBe(false)
+  })
+
+  it('lists a recurring schedule closer than the relayer allows as not served, interval 0 included', () => {
+    const view = build([
+      { order: order(), intent: hourly(3, 0), job: null },
+      { order: order(), intent: hourly(3, 719), job: null },
+    ])
+    expect(view.schedules.map((row) => row.notServed)).toEqual([true, true])
+    expect(view.occurrences).toHaveLength(6)
+  })
+
+  it('lists one with interval 0 and 2^32 - 1 payments, not served and truncated', () => {
+    const view = build([
+      { order: order(), intent: hourly(2 ** 32 - 1, 0), job: null },
+    ])
+    expect(view.schedules[0]).toMatchObject({
+      notServed: true,
+      truncated: true,
+    })
+    expect(view.occurrences).toHaveLength(520)
+  })
+
+  it('calls a schedule served while the relayer holds a live job for it: runs never re-check the interval', () => {
+    const view = build([{ order: order(), intent: hourly(3, 0), job: QUEUED }])
+    expect(view.schedules[0]).toMatchObject({ notServed: false, queued: true })
+  })
+
+  it('serves one at exactly the minimum interval, and a one-off with none', () => {
+    const view = build([
+      { order: order(), intent: hourly(3, 720), job: null },
+      { order: order({ kind: 'deferred' }), intent: hourly(1, 0), job: null },
+    ])
+    expect(view.schedules.map((row) => row.notServed)).toEqual([false, false])
+  })
+
+  it("finds a long weekly plan's first payable child without the missed ones", () => {
+    // 520 weekly payments from 2018-12-04. On 2026-12-01 00:00 New York the
+    // child of 2026-11-24 (the 417th) is exactly at the end of its 7-day
+    // grace, still payable; every one before it is missed.
+    const plan = { frequency: 'weekly' as const, firstDate: '2018-12-04' }
+    const view = build([
+      {
+        order: order({ plan }),
+        intent: hourly(520, 120_960),
+        job: null,
+      },
+    ])
+    expect(view.schedules[0].next).toEqual({
+      sequence: 417,
+      at: '2026-11-24T05:00:00.000Z',
+      estimated: false,
+    })
   })
 })
