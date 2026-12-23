@@ -29,6 +29,8 @@ overrides:
   '@creit.tech/stellar-wallets-kit>@walletconnect/sign-client': '-'
   # Patched releases within the range the parent package already accepts,
   # for advisories its own latest release has not picked up yet.
+  # axios GHSA-6746-99mh-37fc (high), reached through @stellar/stellar-sdk.
+  'axios@>=1.7.6 <1.21.0': ^1.21.0
   'nanoid@<3.3.18': ^3.3.18
   'postcss@<8.5.23': ^8.5.23
   'smol-toml@<1.8.1': ^1.8.1
