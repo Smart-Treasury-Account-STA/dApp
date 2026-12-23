@@ -17,6 +17,7 @@ import {
   limitRowState,
   pausedSinceTag,
   protectionLine,
+  protectionPill,
   recoveryEarliestLedger,
   recoveryView,
   revocableIntents,
@@ -270,6 +271,49 @@ describe('showsPaymentLimits', () => {
         isGuardian: false,
       })
     ).toBe(true)
+  })
+})
+
+describe('protectionPill', () => {
+  const settings = (threshold: number | null, count: number) =>
+    ok({ threshold, count, pendingThreshold: null })
+
+  it('says Protected where the Protection card reads ok', () => {
+    expect(protectionPill(settings(2, 3))).toBe('protected')
+    expect(protectionPill(settings(null, 1))).toBe('protected')
+  })
+
+  it('says Protection pending with no guardian', () => {
+    expect(protectionPill(settings(null, 0))).toBe('pending')
+  })
+
+  it('says Protection pending while the threshold is above the guardians', () => {
+    expect(protectionPill(settings(3, 2))).toBe('pending')
+  })
+
+  it('stays Protected with the threshold at the guardian count', () => {
+    expect(protectionPill(settings(2, 2))).toBe('protected')
+  })
+
+  it('shows nothing while reading, after a failed read or without settings', () => {
+    expect(protectionPill(pending)).toBeNull()
+    expect(protectionPill(failed)).toBeNull()
+    expect(protectionPill(ok(null))).toBeNull()
+  })
+
+  it('never disagrees with the Protection card', () => {
+    for (const [threshold, count] of [
+      [null, 0],
+      [1, 1],
+      [2, 1],
+      [2, 3],
+      [3, 3],
+    ] as const) {
+      const recovery = settings(threshold, count)
+      expect(protectionPill(recovery) === 'protected').toBe(
+        protectionLine({ recovery }).tone === 'ok'
+      )
+    }
   })
 })
 

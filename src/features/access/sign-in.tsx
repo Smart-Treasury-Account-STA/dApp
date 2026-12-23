@@ -4,10 +4,10 @@ import Image from 'next/image'
 
 import {
   ArrowRight,
-  CalendarDays,
+  Calendar,
   Lock,
+  Settings2,
   Shield,
-  SlidersHorizontal,
   Wallet,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
@@ -29,17 +29,17 @@ const FEATURES: { icon: LucideIcon; title: string; text: string }[] = [
     text: 'Funds stay in your treasury contract. STA never holds them.',
   },
   {
-    icon: SlidersHorizontal,
+    icon: Settings2,
     title: 'Policy-controlled payments',
     text: 'Approved assets, recipients and limits are enforced before every payment.',
   },
   {
     icon: Shield,
     title: 'Guardian recovery',
-    text: 'Pause, freeze and recover your treasury with guardians you trust.',
+    text: 'Freeze and recover your treasury with guardians you trust.',
   },
   {
-    icon: CalendarDays,
+    icon: Calendar,
     title: 'Scheduled payments',
     text: 'Recurring payments with predefined amounts, recipients and dates.',
   },
@@ -118,13 +118,13 @@ export function SignIn() {
         </span>
       </section>
 
-      <section className="relative order-1 flex min-h-svh items-center justify-center px-10 py-24 max-sm:px-4 lg:sticky lg:top-0 lg:order-2 lg:h-screen lg:min-h-0">
+      <section className="bg-panel relative order-1 flex min-h-svh items-center justify-center px-10 py-24 max-sm:px-4 lg:sticky lg:top-0 lg:order-2 lg:h-screen lg:min-h-0">
         <div className="absolute top-8 right-10 flex items-center gap-3 max-sm:right-4">
           <ThemeToggle />
           <NetworkBadge />
         </div>
         <div className="flex w-full max-w-[480px] flex-col items-center text-center">
-          <div className="bg-primary-soft border-info/15 flex size-20 items-center justify-center rounded-[20px] border">
+          <div className="bg-primary-soft border-info-border flex size-20 items-center justify-center rounded-[20px] border">
             <Wallet
               aria-hidden
               className="text-info"
@@ -173,7 +173,7 @@ function WalletLogos() {
       {offeredWallets().map(({ id, name }, index, wallets) => (
         <Image
           alt=""
-          className="border-background relative -ml-2.5 size-8 rounded-full border-2 first:ml-0"
+          className="border-panel relative -ml-2.5 size-8 rounded-full border-2 first:ml-0"
           key={id}
           src={WALLET_LOGOS[id]}
           style={{ zIndex: wallets.length - index }}

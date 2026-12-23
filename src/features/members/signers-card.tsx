@@ -240,7 +240,6 @@ export function SignersCard({
           ? 'Only a signer of this treasury can add or remove signers.'
           : undefined
       }
-      intro="These addresses can approve payments from this treasury."
       title="Signers"
     >
       {rulesQuery.isError ? (
@@ -344,14 +343,13 @@ export function SignersCard({
           })
         }
       >
-        <InfoNote>
-          <span>
-            This address will be able to approve payments from this treasury.
-          </span>
-          {rules.length > 1 && targetRule ? (
+        {/* The mockup has no note here; one rule among several is still
+            named, since it decides what the signer can approve. */}
+        {rules.length > 1 && targetRule ? (
+          <InfoNote>
             <span>It is added to the rule “{targetRule.name}”.</span>
-          ) : null}
-        </InfoNote>
+          </InfoNote>
+        ) : null}
       </AddMemberDialog>
 
       <RemoveMemberDialog

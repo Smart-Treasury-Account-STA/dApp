@@ -7,7 +7,6 @@ import { Info } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { useConnectWallet } from '@/components/shell/wallet-menu'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { creatorAddGate } from '@/features/members/add-request'
 import {
@@ -86,15 +85,14 @@ const THRESHOLD_LABELS: Labels = {
   submittedTitle: 'Change submitted',
 }
 
-const STATUS_TONE: Record<
-  GuardianStatus['kind'],
-  'success' | 'warning' | 'info' | 'neutral'
-> = {
-  active: 'success',
-  activating: 'info',
-  removing: 'warning',
-  planned: 'neutral',
-  unknown: 'neutral',
+/** A guardian's status is coloured text, as `Members.dc.html`: green once
+ * active, amber while a delay runs. */
+const STATUS_TEXT: Record<GuardianStatus['kind'], string> = {
+  active: 'text-success',
+  activating: 'text-warning',
+  removing: 'text-warning',
+  planned: 'text-muted-foreground',
+  unknown: 'text-muted-foreground',
 }
 
 /**
@@ -558,7 +556,7 @@ export function GuardiansCard({
       title="Guardians"
     >
       {pendingThreshold ? (
-        <div className="border-muted flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-xl border px-4 py-3">
+        <div className="border-muted mx-5 mb-3.5 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-xl border px-4 py-3 max-sm:mx-4">
           <span className="flex-[1_1_260px] text-[13px] leading-normal">
             {thresholdStatus?.due
               ? `A change to ${approvals(pendingThreshold.newThreshold)} per recovery is ready to apply.`
@@ -626,7 +624,7 @@ export function GuardiansCard({
       ) : null}
 
       {canManage && suggestion !== null && counts ? (
-        <div className="border-warning/40 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-xl border px-4 py-3">
+        <div className="border-warning/40 mx-5 mb-3.5 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-xl border px-4 py-3 max-sm:mx-4">
           <span className="flex-[1_1_260px] text-[13px] leading-normal">
             {`With ${counts.count - counts.pendingRemovals} guardian${
               counts.count - counts.pendingRemovals === 1 ? '' : 's'
@@ -679,9 +677,9 @@ export function GuardiansCard({
                       entriesQuery.isPlaceholderData) ? (
                       <span className="text-faint">…</span>
                     ) : (
-                      <Badge variant={STATUS_TONE[row.status.kind]}>
+                      <span className={STATUS_TEXT[row.status.kind]}>
                         {guardianStatusLabel(row.status)}
-                      </Badge>
+                      </span>
                     )
                   }
                 >
@@ -713,18 +711,16 @@ export function GuardiansCard({
         looking ? (
           <MemberNote>Looking for guardians added without a name…</MemberNote>
         ) : (
-          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-            <span className="flex-[1_1_260px]">
-              <MemberNote>
-                {unlistedLine(
-                  unlisted,
-                  scanQuery.isError
-                    ? 'failed'
-                    : scanQuery.data?.truncated
-                      ? 'truncated'
-                      : 'complete'
-                )}
-              </MemberNote>
+          <div className="border-muted flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t px-5 py-3.5 max-sm:px-4">
+            <span className="text-muted-foreground flex-[1_1_260px] text-sm leading-normal">
+              {unlistedLine(
+                unlisted,
+                scanQuery.isError
+                  ? 'failed'
+                  : scanQuery.data?.truncated
+                    ? 'truncated'
+                    : 'complete'
+              )}
             </span>
             <Button
               disabled={busy}
@@ -824,10 +820,12 @@ export function GuardiansCard({
         open={removing !== null}
         title={`Remove ${removing ? guardianLabel(removing) : 'this guardian'}?`}
       >
-        <span>
-          Takes effect in about 24 hours. You can cancel until then.
-          {removePlan ? planSentence(removePlan) : null}
-        </span>
+        <InfoNote>
+          <span>
+            Takes effect in about 24 hours. You can cancel until then.
+            {removePlan ? planSentence(removePlan) : null}
+          </span>
+        </InfoNote>
       </RemoveMemberDialog>
     </MemberCard>
   )
@@ -848,13 +846,12 @@ function blockText(block: string | null): string | null {
 }
 
 /**
- * What recovery needs once the action is done. With a second approval, the
- * new number is only proposed: it applies after its own delay.
+ * What recovery needs once the action is done, as the mockup's windows say
+ * it. With a second approval the new number is proposed and applies after
+ * its own 24 hours, the same delay as the change itself; the footer's
+ * "Step n of m" already says a second approval follows.
  */
 function planSentence(plan: GuardianPlan): string {
   const needed = plan.proposeThreshold ?? plan.currentThreshold
-  const text = ` Recovery will then need ${thresholdText(needed, plan.countAfter)}.`
-  return plan.proposeThreshold === null
-    ? text
-    : `${text} The second approval proposes that number, which can be applied after about 24 hours.`
+  return ` Recovery will then need ${thresholdText(needed, plan.countAfter)}.`
 }

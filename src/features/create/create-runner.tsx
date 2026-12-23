@@ -6,7 +6,6 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 
 import { type QueryClient, useQueryClient } from '@tanstack/react-query'
-import { Check, Circle, Loader2, TriangleAlert } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { NETWORK, STELLAR_CONFIG } from '@/config'
@@ -49,12 +48,13 @@ import {
   nextAction,
   runnerReducer,
 } from './runner'
+import { RunnerRowItem } from './runner-row-item'
 import {
-  type RunnerRow,
   finishLaterNote,
   pendingAfterCreation,
   runnerRows,
 } from './runner-rows'
+import { StepHeading } from './wizard-chrome'
 
 const REAL_DEPS: RunDeps = {
   deployAccount,
@@ -310,11 +310,12 @@ function RunnerBody({
     state.deployed && detailsDone ? finishLaterNote(pending) : null
 
   return (
-    <section className="flex flex-col gap-5">
-      <h2 className="m-0 text-xl font-semibold">Create {draft.form.name}</h2>
-      <p className="text-muted-foreground m-0 text-sm">
-        Keep this page open. Your wallet asks you to approve each step.
-      </p>
+    <section className="flex flex-col gap-6">
+      <StepHeading title="Creating your treasury">
+        <p className="text-muted-foreground m-0 text-sm leading-normal">
+          Keep this page open. Your wallet asks you to approve each step.
+        </p>
+      </StepHeading>
 
       {state.stopped === 'code-mismatch' ? (
         <div
@@ -370,9 +371,9 @@ function RunnerBody({
         </div>
       ) : null}
 
-      <ol className="m-0 flex list-none flex-col gap-2 p-0">
+      <ol className="border-muted divide-muted m-0 flex list-none flex-col divide-y overflow-hidden rounded-xl border p-0">
         {rows.map((row) => (
-          <Row
+          <RunnerRowItem
             canRetry={!state.stopped}
             key={row.key}
             onRetry={() => dispatch({ type: 'retry' })}
@@ -382,7 +383,9 @@ function RunnerBody({
       </ol>
 
       {laterNote ? (
-        <p className="text-muted-foreground m-0 text-sm">{laterNote}</p>
+        <p className="text-muted-foreground m-0 text-[13px] leading-normal">
+          {laterNote}
+        </p>
       ) : null}
       {state.deployed && laterNote ? (
         <p className="m-0 text-sm">
@@ -468,59 +471,5 @@ function StartOver({
         </Button>
       </div>
     </div>
-  )
-}
-
-function Row({
-  canRetry,
-  onRetry,
-  row,
-}: {
-  canRetry: boolean
-  onRetry: () => void
-  row: RunnerRow
-}) {
-  const busy = row.status === 'running' || row.status === 'checking'
-  return (
-    <li
-      className="border-border flex items-start gap-3 rounded-lg border p-3"
-      data-status={row.status}
-    >
-      <span className="mt-0.5 shrink-0">
-        {row.status === 'done' ? (
-          <Check aria-hidden className="text-success" size={18} />
-        ) : busy ? (
-          <Loader2 aria-hidden className="animate-spin" size={18} />
-        ) : row.status === 'failed' ? (
-          <TriangleAlert aria-hidden className="text-warning" size={18} />
-        ) : (
-          <Circle aria-hidden className="text-faint" size={18} />
-        )}
-      </span>
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="text-sm font-medium">{row.title}</span>
-        {row.detail ? (
-          <span
-            className={
-              row.status === 'done'
-                ? 'text-success text-[13px]'
-                : 'text-muted-foreground text-[13px]'
-            }
-          >
-            {row.detail}
-          </span>
-        ) : null}
-        {row.status === 'failed' && row.error ? (
-          <span className="text-warning text-[13px]" role="alert">
-            {row.error}
-          </span>
-        ) : null}
-      </div>
-      {row.status === 'failed' && canRetry ? (
-        <Button onClick={onRetry} size="sm" variant="secondary">
-          Retry
-        </Button>
-      ) : null}
-    </li>
   )
 }

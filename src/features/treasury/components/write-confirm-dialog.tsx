@@ -3,12 +3,13 @@
 import { useState } from 'react'
 import type { ReactNode } from 'react'
 
+import { Loader2 } from 'lucide-react'
+
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
   DialogContent,
   DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
@@ -43,7 +44,7 @@ function summaryWithAddresses(summary: string): ReactNode[] {
     const start = match.index
     if (start > cursor) parts.push(summary.slice(cursor, start))
     parts.push(
-      <code className="text-xs" key={`${start}-${match[0]}`}>
+      <code className="font-mono text-[13px]" key={`${start}-${match[0]}`}>
         {match[0]}
       </code>
     )
@@ -64,8 +65,8 @@ export function WriteWarningList({ warnings }: { warnings: WriteWarning[] }) {
         <li
           className={
             warning.severity === 'block'
-              ? 'border-danger/40 bg-danger/10 text-danger rounded-md border p-3 text-xs leading-relaxed font-medium'
-              : 'border-warning/40 bg-warning/10 text-warning rounded-md border p-3 text-xs leading-relaxed'
+              ? 'bg-danger-soft text-danger rounded-[10px] px-3.5 py-3 text-[13px] leading-normal font-medium'
+              : 'bg-warning-soft text-warning rounded-[10px] px-3.5 py-3 text-[13px] leading-normal'
           }
           key={warning.message}
         >
@@ -80,8 +81,11 @@ export function WriteWarningList({ warnings }: { warnings: WriteWarning[] }) {
  * The confirm step every write in this dApp passes through: summary, the
  * consequences `collectWriteWarnings` found, then sign.
  *
- * Shared by the Signers and Policy sections so the two cannot drift in what
- * they show an operator before a signature.
+ * Shared by every write (Members, Security, Payments, Overview) so they
+ * cannot drift in what they show before a signature. No board draws it; it
+ * takes the anatomy of the mockup's windows: 480 px, a 20 px title, the
+ * approvals on the left of a divided footer, one button, and the Close X
+ * in place of a Cancel button.
  */
 export function WriteConfirmDialog({
   description,
@@ -95,8 +99,9 @@ export function WriteConfirmDialog({
    * prefix where it is one of several. Plain words only, as the mockups'
    * "Owner approval": how the wallet signs is not the person's concern. */
   description: ReactNode
-  /** Keep the dialog open, Cancel disabled, while the wallet signs: for a
-   * write that is sent once signed whatever the page shows (a payment). */
+  /** Keep the dialog open (Close, Escape and the overlay do nothing) while
+   * the wallet signs: for a write that is sent once signed whatever the page
+   * shows (a payment). */
   lockWhileSubmitting?: boolean
   onCancel: () => void
   onSubmit: () => void
@@ -121,15 +126,16 @@ export function WriteConfirmDialog({
       onOpenChange={(open) => !open && !locked && onCancel()}
       open={pending !== null}
     >
-      <DialogContent>
+      <DialogContent className="max-w-[480px] gap-5">
         <DialogHeader>
-          <DialogTitle>Confirm this change</DialogTitle>
-          <DialogDescription>{description}</DialogDescription>
+          <DialogTitle className="pr-10 text-xl">
+            Confirm this change
+          </DialogTitle>
         </DialogHeader>
 
-        <p className="text-sm leading-relaxed">
+        <DialogDescription className="text-neutral text-sm leading-[1.55]">
           {pending ? summaryWithAddresses(pending.operation.summary) : null}
-        </p>
+        </DialogDescription>
 
         {pending ? <WriteWarningList warnings={pending.warnings} /> : null}
 
@@ -159,19 +165,28 @@ export function WriteConfirmDialog({
           </label>
         ) : null}
 
-        <DialogFooter>
-          <Button disabled={locked} onClick={onCancel} variant="secondary">
-            Cancel
-          </Button>
-          <Button
-            disabled={
-              !pending || submitting || (blocks.length > 0 && !acknowledged)
-            }
-            onClick={onSubmit}
-          >
-            {submitting ? 'Awaiting wallet…' : 'Sign and submit'}
-          </Button>
-        </DialogFooter>
+        <div className="border-muted flex flex-wrap items-center justify-between gap-3 border-t pt-4">
+          <span className="text-muted-foreground text-[13px]">
+            {description}
+          </span>
+          <span className="flex items-center gap-2">
+            {submitting ? (
+              <Loader2
+                aria-hidden
+                className="text-muted-foreground size-4 animate-spin motion-reduce:animate-none"
+              />
+            ) : null}
+            <Button
+              className="h-11 rounded-[10px] px-5"
+              disabled={
+                !pending || submitting || (blocks.length > 0 && !acknowledged)
+              }
+              onClick={onSubmit}
+            >
+              {submitting ? 'Awaiting wallet…' : 'Sign and submit'}
+            </Button>
+          </span>
+        </div>
       </DialogContent>
     </Dialog>
   )

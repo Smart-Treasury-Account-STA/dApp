@@ -31,7 +31,7 @@ export function SearchField({
         size={14}
       />
       <Input
-        className="h-8 min-h-8 py-0 pr-2.5 pl-8 text-[13px]"
+        className="border-input h-8 min-h-8 py-0 pr-2.5 pl-8 text-[13px]"
         onChange={(event) => onChange(event.target.value)}
         placeholder="Search"
         type="search"

@@ -7,7 +7,7 @@ export type LabelProps = React.LabelHTMLAttributes<HTMLLabelElement>
 export function Label({ className, ...props }: LabelProps) {
   return (
     <label
-      className={cn('text-muted-foreground text-sm font-medium', className)}
+      className={cn('text-muted-foreground text-xs font-medium', className)}
       {...props}
     />
   )

@@ -12,7 +12,7 @@ const ROLE_BADGE: Record<MemberRole, { icon: LucideIcon; title: string }> = {
   Signer: { icon: PenLine, title: 'Authorized to approve payments.' },
   Guardian: {
     icon: Shield,
-    title: 'Can freeze this treasury and approve its recovery.',
+    title: 'Can freeze and recover this treasury.',
   },
 }
 

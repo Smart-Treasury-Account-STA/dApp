@@ -308,7 +308,7 @@ export function GuardianResumeBanner() {
                     <Input
                       aria-invalid={errors.address ? true : undefined}
                       autoComplete="off"
-                      className="font-mono"
+                      className="font-mono text-[13px]"
                       id="replace-guardian-address"
                       onChange={(event) =>
                         setDraft({ ...draft, address: event.target.value })

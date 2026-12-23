@@ -134,6 +134,62 @@ export function memberRoles({
 }
 
 /**
+ * A treasury's line in the sidebar switcher, as `Main.dc.html`: its roles,
+ * then its status when it is not active ("Signer · Paused"). A status not
+ * read yet adds nothing.
+ */
+export function treasuryAccessLine(
+  roles: readonly MemberRole[],
+  status: 'Active' | 'Paused' | 'Frozen' | null
+): string {
+  return [...roles, ...(status && status !== 'Active' ? [status] : [])].join(
+    ' · '
+  )
+}
+
+type ShellRead<T> = {
+  status: 'pending' | 'error' | 'success'
+  data: T | undefined
+}
+
+const ALL_PAGES: readonly TreasuryPage[] = [
+  'overview',
+  'payments',
+  'members',
+  'security',
+]
+const GUARDIAN_PAGES: readonly TreasuryPage[] = ['overview', 'security']
+
+/**
+ * The sections a wallet gets in a treasury's sidebar. A wallet that is only
+ * a guardian gets Overview and Security, as `SecurityGuardian.dc.html`: it
+ * has no say on payments or members. Only once both reads have answered:
+ * a rule list or guardian check still pending, or failed, never takes a
+ * page away from a signer. The creator keeps every page (Members holds its
+ * contacts), and so does a wallet with no role at all.
+ */
+export function treasuryNavPages({
+  walletAddress,
+  creatorAddress,
+  rules,
+  isGuardian,
+}: {
+  walletAddress: string | null
+  creatorAddress: string | null | undefined
+  rules: ShellRead<ContextRule[]>
+  isGuardian: ShellRead<boolean>
+}): readonly TreasuryPage[] {
+  if (!walletAddress || walletAddress === creatorAddress) return ALL_PAGES
+  if (rules.status !== 'success' || isGuardian.status !== 'success') {
+    return ALL_PAGES
+  }
+  const signs = (rules.data ?? []).some((rule) =>
+    rule.signerAddresses.includes(walletAddress)
+  )
+  return isGuardian.data === true && !signs ? GUARDIAN_PAGES : ALL_PAGES
+}
+
+/**
  * The wallets the chooser offers, by the kit id `connectWallet` stores as
  * `walletName`. Keep in step with `walletModules()` in `lib/wallet.ts`,
  * which decides what is offered.

@@ -6,13 +6,13 @@ import Link from 'next/link'
 
 import { useQueries } from '@tanstack/react-query'
 import {
-  ArrowDownWideNarrow,
-  CalendarDays,
+  Calendar,
   ChevronDown,
   ChevronRight,
+  Info,
   Plus,
+  Settings2,
   Shield,
-  SlidersHorizontal,
   Vault,
   Wallet,
 } from 'lucide-react'
@@ -22,6 +22,7 @@ import { Menu, MenuRadioItem } from '@/components/shell/menu'
 import { PageHeading } from '@/components/shell/page-heading'
 import { RoleBadge } from '@/components/shell/role-badge'
 import { ShowNamesButton } from '@/components/shell/show-names-button'
+import { DOCS_HOME_HREF } from '@/components/shell/site-home-link'
 import { TreasuryStatusBadge } from '@/components/shell/status-badge'
 import { TokenMark } from '@/components/shell/token-mark'
 import { useConnectWallet } from '@/components/shell/wallet-menu'
@@ -34,20 +35,27 @@ import {
   footerPayment,
   nextPaymentJob,
 } from '@/features/access/card-footer'
-import { useMemberTreasuries } from '@/features/access/member-treasuries'
-import type { MemberListing } from '@/features/access/member-treasuries'
+import {
+  useListedRoles,
+  useListedTreasuries,
+} from '@/features/access/member-treasuries'
+import type {
+  ListedTreasury,
+  MemberListing,
+} from '@/features/access/member-treasuries'
 import {
   sortBalance,
   sortByTokenBalance,
 } from '@/features/access/treasury-sort'
 import { balanceView } from '@/features/overview/overview-state'
+import { protectionPill } from '@/features/security/security-state'
 import {
   assetDecimalsQuery,
   assetHoldingQuery,
   useAssetDecimals,
   useAssetHolding,
   useLedgerClock,
-  useMyTreasuries,
+  useRecoveryState,
   useRelayerJobs,
   useScheduledIntent,
   useTreasurySnapshot,
@@ -60,9 +68,9 @@ import {
   DEPLOY_NOT_CONFIGURED,
   DEPLOY_NOT_CONFIGURED_MESSAGE,
 } from '@/lib/deployConfig'
+import { shortAddress } from '@/lib/display'
 import type { ContractSet } from '@/lib/env'
 import { treasuryHref, treasuryLabel } from '@/lib/shell'
-import type { MemberRole } from '@/lib/shell'
 import { supportedTokens } from '@/lib/tokens'
 import type { Token } from '@/lib/tokens'
 import { toContractSet } from '@/lib/treasuryRegistry/types'
@@ -71,9 +79,6 @@ import { cn } from '@/lib/utils'
 import { useWallet } from '@/providers/wallet-provider'
 
 const createButtonClass = 'h-11 rounded-[10px] px-[18px]'
-
-const EMPTY_TREASURIES: readonly TreasuryRecord[] = []
-const OWNER_ROLES: readonly MemberRole[] = ['Owner']
 
 function CardBalance({
   contracts,
@@ -165,27 +170,43 @@ function CardFooter({
   )
 }
 
+/**
+ * The card's protection pill, as `Treasuries.dc.html`: the Protection
+ * card's own rule (`protectionPill`), from the same guardian settings read.
+ */
+function ProtectionPill({ recoveryManagerId }: { recoveryManagerId: string }) {
+  const recoveryQuery = useRecoveryState(recoveryManagerId)
+  const pill = protectionPill(recoveryQuery)
+  if (pill === null) return null
+  return (
+    <Badge variant={pill === 'protected' ? 'success' : 'warning'}>
+      <Shield aria-hidden size={12} strokeWidth={2.2} />
+      {pill === 'protected' ? 'Protected' : 'Protection pending'}
+    </Badge>
+  )
+}
+
 /** One treasury, as a `Treasuries.dc.html` card. The name is the title once
  * the session shows it, else the short address. Listed because the registry
  * has the connected wallet as its owner, or because the chain confirmed the
  * roles a creator named it for (`member-treasuries.ts`). */
 function TreasuryCard({
+  entry,
   name,
   now,
-  record,
-  roles,
   source,
 }: {
+  entry: ListedTreasury
   name: string | undefined
   now: Date
-  record: TreasuryRecord
-  roles: readonly MemberRole[]
   source: string
 }) {
+  const { record } = entry
   const contracts = useMemo(
     () => toContractSet(record, STELLAR_CONFIG.contracts.defaultAsset),
     [record]
   )
+  const roles = useListedRoles(entry, source, contracts)
   const snapshotQuery = useTreasurySnapshot(source, contracts)
 
   return (
@@ -194,14 +215,22 @@ function TreasuryCard({
       href={treasuryHref(record.smartAccountId, 'overview')}
     >
       <div className="flex items-start justify-between gap-3">
-        <span
-          className={cn(
-            'min-w-0 truncate text-[17px] font-semibold',
-            !name && 'font-mono'
-          )}
-          title={name}
-        >
-          {treasuryLabel(name, record.smartAccountId)}
+        <span className="flex min-w-0 flex-col gap-1">
+          <span
+            className={cn(
+              'truncate text-[17px] font-semibold',
+              !name && 'font-mono'
+            )}
+            title={name}
+          >
+            {treasuryLabel(name, record.smartAccountId)}
+          </span>
+          {/* Unnamed, the title is the short address already. */}
+          {name ? (
+            <span className="text-muted-foreground font-mono text-xs">
+              {shortAddress(record.smartAccountId)}
+            </span>
+          ) : null}
         </span>
         <ChevronRight
           aria-hidden
@@ -225,12 +254,13 @@ function TreasuryCard({
           />
         ))}
       </div>
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         {snapshotQuery.isSuccess ? (
           <TreasuryStatusBadge status={snapshotQuery.data.status} />
         ) : snapshotQuery.isError ? (
           <Badge variant="neutral">Status unknown</Badge>
         ) : null}
+        <ProtectionPill recoveryManagerId={contracts.recoveryManager} />
       </div>
       <CardFooter
         contracts={contracts}
@@ -239,6 +269,27 @@ function TreasuryCard({
         status={snapshotQuery}
       />
     </Link>
+  )
+}
+
+/** The Sort button's icon, as `TreasuriesBis.dc.html` draws it: three
+ * shortening lines and a down arrow. */
+function SortIcon() {
+  return (
+    <svg
+      aria-hidden
+      className="text-muted-foreground"
+      fill="none"
+      height={16}
+      stroke="currentColor"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      strokeWidth={2}
+      viewBox="0 0 24 24"
+      width={16}
+    >
+      <path d="M3 6h11M3 12h8M3 18h5M18 5v14M15 16l3 3 3-3" />
+    </svg>
   )
 }
 
@@ -264,18 +315,13 @@ function SortMenu({
         <button
           {...ariaProps}
           className={cn(
-            'bg-card text-foreground flex h-11 cursor-pointer items-center gap-2 rounded-[10px] border px-3.5 text-sm font-medium',
+            'bg-card text-foreground flex h-11 cursor-pointer items-center gap-2 rounded-[10px] border pr-3.5 pl-4 text-sm font-medium',
             open ? 'border-primary' : 'border-border-strong'
           )}
           onClick={toggle}
           type="button"
         >
-          <ArrowDownWideNarrow
-            aria-hidden
-            className="text-muted-foreground"
-            size={16}
-            strokeWidth={1.9}
-          />
+          <SortIcon />
           {sortToken ? `Sort by ${sortToken.symbol}` : 'Sort'}
           <ChevronDown
             aria-hidden
@@ -287,7 +333,7 @@ function SortMenu({
     >
       {(close) => (
         <>
-          <span className="text-muted-foreground px-2.5 pt-1.5 pb-1 text-[11px] font-semibold tracking-wider uppercase">
+          <span className="text-muted-foreground px-2.5 pt-2 pb-1.5 text-[11px] font-medium tracking-[0.08em] uppercase">
             Balance, high to low
           </span>
           {tokens.map((token) => {
@@ -345,19 +391,19 @@ function useSortedTreasuries(
 
 const EMPTY_FEATURES = [
   {
-    icon: SlidersHorizontal,
+    icon: Settings2,
     title: 'Policy-controlled payments',
     text: 'Approved assets, recipients and limits.',
   },
   {
-    icon: CalendarDays,
+    icon: Calendar,
     title: 'Scheduled payments',
     text: 'One date, every week or every month.',
   },
   {
     icon: Shield,
     title: 'Guardian recovery',
-    text: 'Pause, freeze and recover your treasury.',
+    text: 'Freeze and recover your treasury.',
   },
 ]
 
@@ -439,7 +485,11 @@ function MemberListingNote({
 export function TreasuryList() {
   const { wallet, restoring } = useWallet()
   const connectWallet = useConnectWallet()
-  const treasuriesQuery = useMyTreasuries(wallet.address)
+  const {
+    listed: entries,
+    members,
+    ownedQuery: treasuriesQuery,
+  } = useListedTreasuries(wallet.address)
   const namesQuery = useMyTreasuryNames(wallet.address)
 
   const createButton = (className: string) => (
@@ -458,23 +508,10 @@ export function TreasuryList() {
   const sortToken =
     tokens.find((token) => token.contractId === sortContractId) ?? null
 
-  const treasuries = treasuriesQuery.data ?? EMPTY_TREASURIES
-  const members = useMemberTreasuries(wallet.address, treasuries)
-  const listed = useMemo(
-    () => [...treasuries, ...members.treasuries.map(({ record }) => record)],
-    [treasuries, members.treasuries]
-  )
-  const rolesById = useMemo(
-    () =>
-      new Map<string, readonly MemberRole[]>([
-        ...treasuries.map(
-          (record) => [record.smartAccountId, OWNER_ROLES] as const
-        ),
-        ...members.treasuries.map(
-          ({ record, roles }) => [record.smartAccountId, roles] as const
-        ),
-      ]),
-    [treasuries, members.treasuries]
+  const listed = useMemo(() => entries.map(({ record }) => record), [entries])
+  const entryById = useMemo(
+    () => new Map(entries.map((entry) => [entry.record.smartAccountId, entry])),
+    [entries]
   )
   const hasTreasuries = wallet.address !== null && listed.length > 0
   const sortedTreasuries = useSortedTreasuries(
@@ -552,16 +589,20 @@ export function TreasuryList() {
           </p>
         ) : hasTreasuries ? (
           <div className="grid grid-cols-[repeat(auto-fit,minmax(min(340px,100%),1fr))] gap-5">
-            {sortedTreasuries.map((treasury) => (
-              <TreasuryCard
-                key={treasury.smartAccountId}
-                name={namesQuery.data?.[treasury.smartAccountId]}
-                now={now}
-                record={treasury}
-                roles={rolesById.get(treasury.smartAccountId) ?? OWNER_ROLES}
-                source={wallet.address as string}
-              />
-            ))}
+            {sortedTreasuries.flatMap((treasury) => {
+              const entry = entryById.get(treasury.smartAccountId)
+              return entry
+                ? [
+                    <TreasuryCard
+                      entry={entry}
+                      key={treasury.smartAccountId}
+                      name={namesQuery.data?.[treasury.smartAccountId]}
+                      now={now}
+                      source={wallet.address as string}
+                    />,
+                  ]
+                : []
+            })}
           </div>
         ) : (
           <section className="border-border bg-card flex flex-col items-center gap-7 rounded-[18px] border px-10 py-14 text-center max-sm:px-5">
@@ -578,7 +619,17 @@ export function TreasuryList() {
                 contract, never with STA.
               </p>
             </div>
-            {createButton('h-12 rounded-[10px] px-[22px] text-[15px]')}
+            <div className="flex flex-wrap justify-center gap-3">
+              {createButton('h-12 rounded-[10px] px-[22px] text-[15px]')}
+              {/* A plain anchor: the docs live outside the app's base path. */}
+              <Button
+                asChild
+                className="h-12 rounded-[10px] px-[22px] text-[15px]"
+                variant="outline"
+              >
+                <a href={DOCS_HOME_HREF}>How treasuries work</a>
+              </Button>
+            </div>
             <div className="border-muted grid w-full max-w-[880px] grid-cols-[repeat(auto-fit,minmax(min(240px,100%),1fr))] gap-4 border-t pt-7 text-left">
               {EMPTY_FEATURES.map(({ icon: Icon, text, title }) => (
                 <div className="flex flex-col gap-2" key={title}>
@@ -597,6 +648,19 @@ export function TreasuryList() {
             </div>
           </section>
         )}
+
+        {wallet.address &&
+        !restoring &&
+        treasuriesQuery.isSuccess &&
+        !hasTreasuries &&
+        !membersLoading ? (
+          <p className="text-muted-foreground m-0 flex items-start justify-center gap-2 text-[13px] leading-normal">
+            <Info aria-hidden className="mt-0.5 shrink-0" size={16} />
+            Added as a signer or a guardian on someone else&apos;s treasury? It
+            appears here once its creator has saved you as a member and the
+            chain confirms it.
+          </p>
+        ) : null}
 
         {wallet.address && !treasuriesQuery.isPending ? (
           <MemberListingNote

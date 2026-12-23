@@ -22,7 +22,7 @@ type Draft = { name: string; address: string }
 /** The blue note of a window: what the action will do, and when. */
 export function InfoNote({ children }: { children: ReactNode }) {
   return (
-    <div className="bg-info-soft text-info flex gap-2.5 rounded-[10px] px-3.5 py-3 text-[13px] leading-normal">
+    <div className="bg-primary-soft text-info-strong flex gap-2.5 rounded-[10px] px-3.5 py-3 text-[13px] leading-normal">
       <Info
         aria-hidden
         className="mt-0.5 shrink-0"
@@ -209,7 +209,7 @@ function AddMemberForm({
         <Input
           aria-invalid={errors.address ? true : undefined}
           autoComplete="off"
-          className="font-mono read-only:opacity-70"
+          className="font-mono text-[13px] read-only:opacity-70"
           id="member-address"
           onChange={(event) =>
             setDraft({ ...draft, address: event.target.value })
@@ -250,8 +250,9 @@ export function RemoveMemberDialog({
 }: {
   approvals: ReactNode
   busy: boolean
-  /** What removing does, and any consequence. */
-  children: ReactNode
+  /** What removing does, and any consequence; nothing when the title
+   * says it all. */
+  children?: ReactNode
   confirmLabel: string
   onCancel: () => void
   onConfirm: () => void
@@ -267,7 +268,11 @@ export function RemoveMemberDialog({
             Read what removing does, then continue to the confirm step.
           </DialogDescription>
         </DialogHeader>
-        <div className="grid gap-3 text-sm leading-normal">{children}</div>
+        {children ? (
+          <div className="text-neutral grid gap-3 text-sm leading-[1.55]">
+            {children}
+          </div>
+        ) : null}
         <DialogActions approvals={approvals} busy={busy}>
           <Button
             className="h-11 rounded-[10px] px-5"

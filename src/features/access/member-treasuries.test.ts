@@ -6,6 +6,7 @@ import type { ContextRule } from '@/types'
 import {
   checkedMemberRoles,
   confirmedMemberRoles,
+  listedTreasuries,
   memberCandidates,
 } from './member-treasuries'
 
@@ -140,5 +141,30 @@ describe('checkedMemberRoles', () => {
         rules: fulfilled([rule([WALLET])]),
       })
     ).toEqual(['Signer'])
+  })
+})
+
+describe('listedTreasuries', () => {
+  const treasury = (smartAccountId: string) =>
+    ({ smartAccountId, ownerAddress: OTHER }) as TreasuryRecord
+
+  it('lists the owned treasuries first, as Owner, then the member ones', () => {
+    const owned = [treasury('C1'), treasury('C2')]
+    const members = [{ record: treasury('C3'), roles: ['Guardian' as const] }]
+    expect(
+      listedTreasuries(owned, members).map(({ owned: mine, record, roles }) => [
+        record.smartAccountId,
+        roles,
+        mine,
+      ])
+    ).toEqual([
+      ['C1', ['Owner'], true],
+      ['C2', ['Owner'], true],
+      ['C3', ['Guardian'], false],
+    ])
+  })
+
+  it('lists nothing without a treasury', () => {
+    expect(listedTreasuries([], [])).toEqual([])
   })
 })

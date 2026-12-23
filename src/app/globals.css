@@ -46,11 +46,18 @@
    * `--destructive-foreground`. */
   --success: #0b6b3f;
   --success-soft: #e6f5ec;
+  /* The ring of a done step, and the sidebar's "Contracts verified" shield. */
+  --success-border: #cbe9d7;
+  --success-icon: #0e7a4b;
   --warning: #8a4b00;
   --warning-foreground: #ffffff;
   --warning-soft: #fff4e0;
   --info: #1e46c7;
   --info-soft: #eaf0fe;
+  /* Text on `--primary-soft` (the wizard's threshold tile), and the sign-in
+   * info box's border. */
+  --info-strong: #16359a;
+  --info-border: #d3ddf8;
   --neutral: #3a4466;
   --neutral-soft: #eef1f6;
   --danger: #a8251b;
@@ -62,6 +69,8 @@
   --caution-soft: #fff7e8;
   --caution: #6b3a00;
   --caution-icon: #a35200;
+  /* The live recovery box's border. */
+  --caution-border: #f2d7a6;
 
   /* Status dots: brighter than the text tones (the network badge) */
   --signal-success: #12a363;
@@ -74,13 +83,24 @@
   /* A form field's box, a step darker than `--input`. */
   --field-border: #c9d0de;
   --checkbox-border: #b9c2d6;
+  /* A step still to come in the wizard: its ring. */
+  --step-border: #c5ccdc;
+  /* A ring spinner's track. */
+  --spinner-track: #d5defa;
   --ring: #2551e0;
+
+  /* A filled button that cannot be used yet ("Finalize" while waiting). */
+  --disabled: #e3e7ef;
+  --disabled-foreground: #8a93ab;
 
   /* Elevation: the dialog backdrop and the shadows' colours */
   --overlay: rgba(11, 27, 77, 0.45);
   --shadow-dialog-color: rgba(11, 27, 77, 0.28);
   --shadow-popover-color: rgba(11, 27, 77, 0.14);
   --shadow-segment-color: rgba(11, 27, 77, 0.12);
+
+  /* The sign-in page's light panel, beside the navy one. */
+  --panel: #f6f7fb;
 
   /* The sign-in page's navy panel and what sits on it */
   --hero: #0b1b4d;
@@ -124,11 +144,15 @@
 
   --success: #4ade9b;
   --success-soft: #0f3326;
+  --success-border: #1d4d37;
+  --success-icon: #4ade9b;
   --warning: #f5b65a;
   --warning-foreground: #0b1020;
   --warning-soft: #3a2a10;
   --info: #8fb5ff;
   --info-soft: #172a57;
+  --info-strong: #b9cfff;
+  --info-border: #2a3a70;
   --neutral: #c3cae0;
   --neutral-soft: #222b47;
   --danger: #ff8a80;
@@ -139,6 +163,7 @@
   --caution-soft: #33250e;
   --caution: #f8c77a;
   --caution-icon: #f5a742;
+  --caution-border: #5a4420;
 
   --signal-success: #4ade9b;
   --signal-warning: #f5b65a;
@@ -148,12 +173,19 @@
   --input: #33406a;
   --field-border: #3d4b7a;
   --checkbox-border: #4a5785;
+  --step-border: #3d4b7a;
+  --spinner-track: #2a3a70;
   --ring: #6a93ff;
+
+  --disabled: #1c2442;
+  --disabled-foreground: #6e7895;
 
   --overlay: rgba(3, 6, 16, 0.72);
   --shadow-dialog-color: rgba(0, 0, 0, 0.55);
   --shadow-popover-color: rgba(0, 0, 0, 0.4);
   --shadow-segment-color: rgba(0, 0, 0, 0.4);
+
+  --panel: #0f1528;
 
   /* Still navy, and set apart from the near-black page beside it. */
   --hero: #111c4a;
@@ -189,11 +221,15 @@
   --color-accent-foreground: var(--accent-foreground);
   --color-success: var(--success);
   --color-success-soft: var(--success-soft);
+  --color-success-border: var(--success-border);
+  --color-success-icon: var(--success-icon);
   --color-warning: var(--warning);
   --color-warning-foreground: var(--warning-foreground);
   --color-warning-soft: var(--warning-soft);
   --color-info: var(--info);
   --color-info-soft: var(--info-soft);
+  --color-info-strong: var(--info-strong);
+  --color-info-border: var(--info-border);
   --color-neutral: var(--neutral);
   --color-neutral-soft: var(--neutral-soft);
   --color-danger: var(--danger);
@@ -203,6 +239,7 @@
   --color-caution-soft: var(--caution-soft);
   --color-caution: var(--caution);
   --color-caution-icon: var(--caution-icon);
+  --color-caution-border: var(--caution-border);
   --color-signal-success: var(--signal-success);
   --color-signal-warning: var(--signal-warning);
   --color-border: var(--border);
@@ -210,8 +247,13 @@
   --color-input: var(--input);
   --color-field-border: var(--field-border);
   --color-checkbox-border: var(--checkbox-border);
+  --color-step-border: var(--step-border);
+  --color-spinner-track: var(--spinner-track);
+  --color-disabled: var(--disabled);
+  --color-disabled-foreground: var(--disabled-foreground);
   --color-ring: var(--ring);
   --color-overlay: var(--overlay);
+  --color-panel: var(--panel);
   --color-hero: var(--hero);
   --color-hero-foreground: var(--hero-foreground);
   --color-hero-muted: var(--hero-muted);

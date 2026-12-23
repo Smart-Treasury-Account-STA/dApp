@@ -5,7 +5,6 @@ import { useMemo, useState } from 'react'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useForm } from 'react-hook-form'
 
-import { PageHeading } from '@/components/shell/page-heading'
 import { Button } from '@/components/ui/button'
 import { NETWORK } from '@/config'
 import { useWallet } from '@/providers/wallet-provider'
@@ -146,18 +145,14 @@ export function CreateWizard({
       ? schema.safeParse(effectiveForm(form.getValues(), skipped))
       : null
 
-  // `--title-line` is the height of the page title's line. The card starts
-  // under that line, as it did when the title sat above the whole grid.
+  // As `CreateTreasury.dc.html`: no page title, the steps beside the card
+  // with their tops aligned; each step titles itself inside the card.
   return (
-    <div className="grid grid-cols-[220px_1fr] items-start gap-10 [--title-line:45px] max-md:grid-cols-1 max-md:gap-6">
-      {/* The title and the steps stay in view while the card scrolls. */}
-      <div className="flex flex-col gap-7 md:sticky md:top-6">
-        <div className="whitespace-nowrap md:h-(--title-line)">
-          <PageHeading>Create treasury</PageHeading>
-        </div>
+    <div className="flex flex-wrap items-start gap-8 max-md:gap-6">
+      <div className="min-w-0 flex-[1_1_220px] max-md:basis-full md:sticky md:top-6 md:max-w-[260px]">
         <Stepper current={step} />
       </div>
-      <div className="border-border bg-card rounded-2xl border p-8 max-sm:p-5 md:mt-[calc(var(--title-line)+1.75rem)]">
+      <div className="border-border bg-card min-w-0 flex-[999_1_520px] rounded-[18px] border p-8 max-sm:p-5">
         {step === 'name' ? (
           <NameStep form={form} onContinue={() => void continueName()} />
         ) : step === 'guardians' ? (

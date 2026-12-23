@@ -48,7 +48,7 @@ export function ProtectionCard({
           </span>
         </div>
         {manageHref ? (
-          <Button asChild size="sm" variant="outline">
+          <Button asChild variant="outline">
             <Link href={manageHref}>Manage in Members</Link>
           </Button>
         ) : null}

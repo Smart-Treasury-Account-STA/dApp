@@ -10,7 +10,6 @@ import { Button } from '@/components/ui/button'
 import { creatorAddGate } from '@/features/members/add-request'
 import {
   AddMemberDialog,
-  InfoNote,
   RemoveMemberDialog,
   WarningNote,
 } from '@/features/members/member-dialogs'
@@ -308,11 +307,7 @@ export function BeneficiariesCard({
             takenMessage: 'This address is already a beneficiary.',
           })
         }
-      >
-        <InfoNote>
-          <span>This treasury will be able to pay this address.</span>
-        </InfoNote>
-      </AddMemberDialog>
+      />
 
       <RemoveMemberDialog
         approvals={walletApprovalCountLabel(1)}
@@ -323,16 +318,9 @@ export function BeneficiariesCard({
         open={removing !== null}
         title={`Remove ${removing?.name ?? 'this beneficiary'}?`}
       >
-        <span>
-          This treasury will no longer be able to pay{' '}
-          {removing?.name ?? 'this address'}.
-        </span>
         {scheduled && removing ? (
           <WarningNote>
-            <span>
-              {removing.name} has a scheduled payment. It will be refused once
-              this beneficiary is removed.
-            </span>
+            <span>{removing.name} has a scheduled payment.</span>
           </WarningNote>
         ) : null}
       </RemoveMemberDialog>

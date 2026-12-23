@@ -12,6 +12,13 @@ import { assetUnitProblem, formatAmount } from '@/lib/amount'
 import { type Token, supportedTokens } from '@/lib/tokens'
 
 import { type CreateFormApi, limitProblem } from './form'
+import {
+  StepHeading,
+  WizardFooter,
+  wizardOutlineClass,
+  wizardPrimaryClass,
+  wizardTextButtonClass,
+} from './wizard-chrome'
 import { withLimit } from './wizard-state'
 
 const SKIP_TOOLTIP =
@@ -69,62 +76,65 @@ export function LimitsStep({
 
   return (
     <section className="flex flex-col gap-6">
-      <div className="flex flex-col gap-2">
-        <h2 className="m-0 flex items-center gap-2 text-xl font-semibold">
-          Set payment limits
-          <span className="text-muted-foreground text-sm font-normal">
-            Optional
-          </span>
-        </h2>
-        <p className="text-muted-foreground m-0 text-sm leading-relaxed">
+      <StepHeading optional title="Set payment limits">
+        <p className="text-neutral m-0 text-sm leading-[1.55]">
           Set the maximum for a single payment in each token. The limit applies
           to each payment, and to each recipient of a split. It is not a daily
           or monthly limit.
         </p>
-      </div>
+      </StepHeading>
 
-      {tokens.map((token) => (
-        <LimitRow
-          key={token.contractId}
-          onChange={setLimit}
-          onUnreadable={markUnreadable}
-          stored={
-            limits.find((limit) => limit.asset === token.contractId)
-              ?.maxSingleTransfer ?? ''
-          }
-          token={token}
-        />
-      ))}
-
-      <div className="bg-card-subtle text-muted-foreground flex flex-col gap-1.5 rounded-xl p-4 text-sm">
-        <span>
+      <div className="flex flex-col gap-2.5">
+        <ul className="border-muted divide-muted m-0 list-none divide-y rounded-[10px] border p-0">
+          {tokens.map((token) => (
+            <LimitRow
+              key={token.contractId}
+              onChange={setLimit}
+              onUnreadable={markUnreadable}
+              stored={
+                limits.find((limit) => limit.asset === token.contractId)
+                  ?.maxSingleTransfer ?? ''
+              }
+              token={token}
+            />
+          ))}
+        </ul>
+        <p className="text-muted-foreground m-0 text-xs leading-normal">
           A token left empty stays off. With no limit at all, payments stay off
-          until you set limits on Security.
-        </span>
-        <span>
-          To pay, a treasury also needs funds and at least one beneficiary
-          (Members).
-        </span>
+          until you set limits on Security. To pay, a treasury also needs funds
+          and at least one beneficiary (Members).
+        </p>
       </div>
 
-      <div className="flex flex-wrap justify-between gap-3">
-        <Button onClick={onBack} type="button" variant="secondary">
-          Back
-        </Button>
-        <div className="flex gap-3">
-          <Button
-            onClick={onSkip}
-            title={SKIP_TOOLTIP}
+      <WizardFooter
+        start={
+          <button
+            className={wizardTextButtonClass}
+            onClick={onBack}
             type="button"
-            variant="ghost"
           >
-            Skip for now
-          </Button>
-          <Button disabled={blocked} onClick={onContinue} type="button">
-            Continue
-          </Button>
-        </div>
-      </div>
+            Back
+          </button>
+        }
+      >
+        <Button
+          className={wizardOutlineClass}
+          onClick={onSkip}
+          title={SKIP_TOOLTIP}
+          type="button"
+          variant="outline"
+        >
+          Skip for now
+        </Button>
+        <Button
+          className={wizardPrimaryClass}
+          disabled={blocked}
+          onClick={onContinue}
+          type="button"
+        >
+          Continue
+        </Button>
+      </WizardFooter>
     </section>
   )
 }
@@ -150,10 +160,10 @@ function LimitRow({
   const problem = stored === '' ? null : limitProblem(stored)
 
   return (
-    <div className="border-border grid grid-cols-[1fr_minmax(0,260px)] items-start gap-4 rounded-xl border p-4 max-sm:grid-cols-1">
+    <li className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 px-3.5 py-3">
       <TokenLabel name={token.name} symbol={token.symbol} />
       {unit.state.status === 'ready' ? (
-        <div className="flex flex-col gap-1">
+        <div className="flex flex-col items-end gap-1">
           {/* Mounted only once the decimals are known, with the stored limit
            * as its text: an amount field that cannot convert yet reports ''
            * and would erase a limit restored from Back or from a draft. */}
@@ -164,7 +174,13 @@ function LimitRow({
                 ? formatAmount(BigInt(stored), unit.state.unit.decimals)
                 : ''
             }
-            label={`${token.symbol} limit per payment`}
+            label={
+              <>
+                Limit per payment
+                <span className="sr-only"> in {token.symbol}</span>
+              </>
+            }
+            layout="inline"
             onChange={(units) => onChange(asset, units)}
             onError={onError}
             value={stored}
@@ -180,6 +196,6 @@ function LimitRow({
           {assetUnitProblem(unit.state)}
         </span>
       )}
-    </div>
+    </li>
   )
 }

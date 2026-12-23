@@ -204,11 +204,7 @@ const irreversibleTag = (
 
 function SinceTag({ text }: { text: string | null }) {
   if (!text) return null
-  return (
-    <span className="bg-warning-soft text-warning rounded-full px-2 py-0.5 text-xs font-semibold">
-      {text}
-    </span>
-  )
+  return <span className="text-warning text-xs font-semibold">{text}</span>
 }
 
 /** Which freeze the Freeze window is about. */

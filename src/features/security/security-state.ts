@@ -269,6 +269,22 @@ export function protectionLine({
   }
 }
 
+/**
+ * The My treasuries card's protection pill: "Protected" where the
+ * Protection card's line reads ok, "Protection pending" where it warns (no
+ * guardian, or a threshold above the guardians), so the two never disagree.
+ * Nothing while the settings are read, or when they could not be: a failed
+ * read is not a missing guardian. Like the card, it counts guardians still
+ * inside their activation delay: their entries are not readable without
+ * their addresses.
+ */
+export function protectionPill(
+  recovery: Read<RecoveryState | null>
+): 'protected' | 'pending' | null {
+  if (recovery.status !== 'success' || !recovery.data) return null
+  return protectionLine({ recovery }).tone === 'ok' ? 'protected' : 'pending'
+}
+
 /** What the connected wallet can do about one open request. */
 export type ApprovalState =
   | 'can-approve'

@@ -1,11 +1,16 @@
 'use client'
 
+import { useMemo } from 'react'
+
 import { useQueries, useQuery } from '@tanstack/react-query'
 
 import { STELLAR_CONFIG } from '@/config'
+import { useContextRules, useMyTreasuries } from '@/features/treasury/queries'
 import { useSessionFor } from '@/features/treasury/use-treasury-names'
 import { apiUrl } from '@/lib/basePath'
+import type { ContractSet } from '@/lib/env'
 import type { GuardianEntry } from '@/lib/guardianLedger'
+import { memberRoles } from '@/lib/shell'
 import type { MemberRole } from '@/lib/shell'
 import { loadContextRules, loadGuardianEntries } from '@/lib/stellarClient'
 import { toContractSet } from '@/lib/treasuryRegistry/types'
@@ -187,4 +192,64 @@ export function useMemberTreasuries(
     treasuries: checks.treasuries,
     unchecked: checks.unchecked,
   }
+}
+
+/** A treasury as My treasuries and the sidebar switcher list it. */
+export type ListedTreasury = {
+  record: TreasuryRecord
+  /** Owner for the wallet's own (Signer is added once the chain says so,
+   * `useListedRoles`); the confirmed roles for the others. */
+  roles: readonly MemberRole[]
+  owned: boolean
+}
+
+const OWNER_ROLES: readonly MemberRole[] = ['Owner']
+
+/** The wallet's own treasuries first, then those it signs for or protects. */
+export function listedTreasuries(
+  owned: readonly TreasuryRecord[],
+  members: readonly MemberTreasury[]
+): ListedTreasury[] {
+  return [
+    ...owned.map((record) => ({ record, roles: OWNER_ROLES, owned: true })),
+    ...members.map(({ record, roles }) => ({ record, roles, owned: false })),
+  ]
+}
+
+const NO_TREASURIES: readonly TreasuryRecord[] = []
+
+/**
+ * Every treasury My treasuries lists for the wallet: the registry's own
+ * list and the member listing, from the same queries wherever it is used.
+ */
+export function useListedTreasuries(walletAddress: string | null) {
+  const ownedQuery = useMyTreasuries(walletAddress)
+  const owned = ownedQuery.data ?? NO_TREASURIES
+  const members = useMemberTreasuries(walletAddress, owned)
+  const listed = useMemo(
+    () => listedTreasuries(owned, members.treasuries),
+    [owned, members.treasuries]
+  )
+  return { ownedQuery, members, listed }
+}
+
+/**
+ * A listed treasury's roles. On the wallet's own, Owner, and Signer once its
+ * rules list the wallet (the sidebar's read, one cache entry): the creator
+ * is the first signer, but a signer can be removed, so only the chain says.
+ * A failed read leaves Owner alone.
+ */
+export function useListedRoles(
+  entry: ListedTreasury,
+  walletAddress: string | null,
+  contracts: ContractSet
+): readonly MemberRole[] {
+  const rules = useContextRules(entry.owned ? walletAddress : null, contracts)
+  if (!entry.owned) return entry.roles
+  return memberRoles({
+    walletAddress,
+    ownerAddress: entry.record.ownerAddress,
+    rules: rules.data,
+    isGuardian: undefined,
+  })
 }

@@ -48,6 +48,7 @@ import {
 } from '@/features/treasury/queries'
 import { useTreasuryContext } from '@/features/treasury/treasury-context'
 import { useSessionFor } from '@/features/treasury/use-treasury-names'
+import { useTreasuryNavPages } from '@/features/treasury/use-treasury-nav'
 import { explorerUrl, formatTokenAmount, shortAddress } from '@/lib/display'
 import type { ContractSet } from '@/lib/env'
 import type { UpcomingView } from '@/lib/payments/upcoming'
@@ -179,6 +180,7 @@ export function OverviewPage() {
     useOperationAllowed(contracts.policyEngine, 'transfer'),
     useOperationAllowed(contracts.policyEngine, 'split')
   )
+  const navPages = useTreasuryNavPages()
   const [depositOpen, setDepositOpen] = useState(false)
   const [depositSymbol, setDepositSymbol] = useState<Token['symbol'] | null>(
     null
@@ -232,12 +234,15 @@ export function OverviewPage() {
               <ArrowDownLeft size={16} strokeWidth={2} />
               Deposit
             </Button>
-            <Button asChild className="h-11 rounded-[10px] px-[18px]">
-              <Link href={treasuryHref(smartAccountId, 'payments')}>
-                <Plus size={16} strokeWidth={2.2} />
-                New payment
-              </Link>
-            </Button>
+            {/* A wallet that is only a guardian has no Payments section. */}
+            {navPages.includes('payments') ? (
+              <Button asChild className="h-11 rounded-[10px] px-[18px]">
+                <Link href={treasuryHref(smartAccountId, 'payments')}>
+                  <Plus size={16} strokeWidth={2.2} />
+                  New payment
+                </Link>
+              </Button>
+            ) : null}
           </>
         }
         subtitle={

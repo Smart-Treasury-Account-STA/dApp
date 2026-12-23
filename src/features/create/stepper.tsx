@@ -12,12 +12,12 @@ const STEPS: ReadonlyArray<{ id: WizardStep; title: string; hint: string }> = [
   { id: 'create', title: 'Create', hint: 'Wallet approvals' },
 ]
 
-/** The five wizard steps: done in green, the current one in the primary
- * colour, the rest outlined. */
+/** The five wizard steps, as `CreateTreasury.dc.html`: done in green, the
+ * current one in the primary colour on a white row, the rest outlined. */
 export function Stepper({ current }: { current: WizardStep }) {
   const currentIndex = STEPS.findIndex((step) => step.id === current)
   return (
-    <ol className="m-0 flex list-none flex-col gap-1 p-0 max-md:flex-row max-md:gap-3 max-md:overflow-x-auto">
+    <ol className="m-0 flex list-none flex-col gap-1 p-0 max-md:flex-row max-md:overflow-x-auto">
       {STEPS.map((step, index) => {
         const state =
           index < currentIndex
@@ -28,20 +28,25 @@ export function Stepper({ current }: { current: WizardStep }) {
         return (
           <li
             aria-current={state === 'current' ? 'step' : undefined}
-            className="flex items-center gap-3 py-2"
+            className={cn(
+              'flex shrink-0 items-center gap-3 rounded-[10px] px-3 py-2.5',
+              state === 'current' && 'bg-card'
+            )}
             key={step.id}
           >
             <span
               className={cn(
-                'flex size-8 shrink-0 items-center justify-center rounded-full text-[13px] font-semibold',
-                state === 'done' && 'bg-success-soft text-success',
-                state === 'current' && 'bg-primary text-primary-foreground',
+                'flex size-7 shrink-0 items-center justify-center rounded-full border text-xs font-semibold',
+                state === 'done' &&
+                  'border-success-border bg-success-soft text-success',
+                state === 'current' &&
+                  'border-primary bg-primary text-primary-foreground',
                 state === 'future' &&
-                  'border-border-strong text-faint border bg-transparent'
+                  'border-step-border bg-card text-muted-foreground'
               )}
             >
               {state === 'done' ? (
-                <Check aria-hidden size={16} strokeWidth={2.4} />
+                <Check aria-hidden size={13} strokeWidth={3} />
               ) : (
                 index + 1
               )}
@@ -49,7 +54,8 @@ export function Stepper({ current }: { current: WizardStep }) {
             <span className="flex flex-col">
               <span
                 className={cn(
-                  'text-sm font-semibold',
+                  'text-sm',
+                  state === 'current' ? 'font-semibold' : 'font-medium',
                   state === 'future'
                     ? 'text-muted-foreground'
                     : 'text-foreground'
@@ -57,7 +63,7 @@ export function Stepper({ current }: { current: WizardStep }) {
               >
                 {step.title}
               </span>
-              <span className="text-faint text-xs max-md:hidden">
+              <span className="text-muted-foreground text-xs max-md:hidden">
                 {step.hint}
               </span>
             </span>

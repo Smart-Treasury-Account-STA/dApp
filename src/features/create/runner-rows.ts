@@ -26,6 +26,32 @@ export type RunnerRow = {
   error?: string
   /** Rows that prompt the wallet carry their position in `total`. */
   total: number
+  /** Whether this row asks the wallet for an approval. */
+  prompts: boolean
+}
+
+/** A row as the mockup lays it out: a title, a line under it, and a status
+ * on the right. */
+export type RowLines = {
+  title: string
+  sub: string | null
+  aside: string | null
+}
+
+/**
+ * Where a row's words go, as `CreateTreasury.dc.html`'s progress list: the
+ * row the wallet is asked for is titled with the prompt ("Confirm in your
+ * wallet · 2 of 4") over its action; a done row carries "Approved i of n" on
+ * the right; any other row keeps its action as the title.
+ */
+export function rowLines(row: RunnerRow): RowLines {
+  if (row.status === 'running' && row.prompts && row.detail) {
+    return { title: row.detail, sub: row.title, aside: null }
+  }
+  if (row.status === 'done') {
+    return { title: row.title, sub: null, aside: row.detail }
+  }
+  return { title: row.title, sub: row.detail, aside: null }
 }
 
 /**
@@ -84,6 +110,7 @@ export function runnerRows(
       detail,
       ...(task.status === 'failed' && task.error ? { error: task.error } : {}),
       total,
+      prompts: true,
     }
   }
 
@@ -184,5 +211,6 @@ function saveRow(
             : null,
     ...(failedTask?.error ? { error: failedTask.error } : {}),
     total,
+    prompts: false,
   }
 }

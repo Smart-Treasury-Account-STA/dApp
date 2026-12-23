@@ -5,13 +5,14 @@ import { type VariantProps, cva } from 'class-variance-authority'
 
 import { cn } from '@/lib/utils'
 
-// Mockup controls: 8 px radius, 40 px tall (32 px for `sm`). `secondary` is
-// the old console's name for `outline` and renders the same.
+// Mockup controls: 10 px radius, 40 px tall; the small 13 px `sm` and the
+// square `icon` keep 8 px. `secondary` is the old console's name for
+// `outline` and renders the same.
 const outline =
   'border border-border-strong bg-card text-foreground font-medium hover:bg-background'
 
 const buttonVariants = cva(
-  'focus-visible:ring-ring inline-flex items-center justify-center gap-2 rounded-lg text-sm font-semibold transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50',
+  'focus-visible:ring-ring inline-flex items-center justify-center gap-2 rounded-[10px] text-sm font-semibold transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50',
   {
     variants: {
       variant: {
@@ -24,8 +25,8 @@ const buttonVariants = cva(
       },
       size: {
         default: 'min-h-10 px-4 py-2',
-        sm: 'min-h-8 px-3 py-1 text-[13px]',
-        icon: 'size-10 p-0',
+        sm: 'min-h-8 rounded-lg px-3 py-1 text-[13px]',
+        icon: 'size-10 rounded-lg p-0',
       },
     },
     defaultVariants: {

@@ -1,12 +1,11 @@
 'use client'
 
 import { useEffect, useId, useState } from 'react'
+import type { ReactNode } from 'react'
 
-import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { useAssetUnit } from '@/features/treasury/queries'
 import { assetUnitProblem, formatAmount, readAmountField } from '@/lib/amount'
-import { formatExactTokenAmount } from '@/lib/display'
 import { cn } from '@/lib/utils'
 
 /**
@@ -27,6 +26,7 @@ export function AmountInput({
   assetId,
   defaultText = '',
   label,
+  layout = 'stacked',
   onChange,
   onError,
   value,
@@ -34,7 +34,12 @@ export function AmountInput({
   assetId: string
   /** The starting text, in the asset's unit ("0.5"). */
   defaultText?: string
-  label: string
+  label: ReactNode
+  /**
+   * `stacked`: the label above a full-width box, for dialogs. `inline`: the
+   * label beside a 180 px box, for a row of a list.
+   */
+  layout?: 'stacked' | 'inline'
   /** Receives base units, or '' when the field holds no usable amount. */
   onChange: (units: string) => void
   /**
@@ -67,48 +72,72 @@ export function AmountInput({
     onError?.(error)
   }, [error, onError])
 
-  // The amount read back exactly, grouped ("10,000.00 USDC"): never cut to
-  // the cent, and no base units, which mean nothing to the operator.
-  const hint =
-    error ??
-    problem ??
-    (unit.state.status === 'ready' && field.units !== ''
-      ? `${formatExactTokenAmount(BigInt(field.units), unit.state.unit.decimals)} ${unit.state.unit.symbol}`
-      : null)
+  // Only what is wrong is said under the box: the value itself is the
+  // readback, as the mockup's limit row.
+  const message = error ?? problem
+
+  const box = (
+    <div
+      className={cn(
+        'bg-card focus-within:border-primary focus-within:ring-primary/20 flex items-center gap-2 rounded-lg border px-3 transition-colors focus-within:ring-3',
+        error ? 'border-danger' : 'border-field-border',
+        layout === 'inline' ? 'h-10 w-[180px]' : 'h-11 w-full'
+      )}
+    >
+      <input
+        aria-describedby={message ? hintId : undefined}
+        aria-invalid={error !== null}
+        autoComplete="off"
+        className={cn(
+          'text-foreground placeholder:text-faint min-w-0 flex-1 bg-transparent font-semibold tabular-nums outline-none',
+          layout === 'inline' ? 'text-sm' : 'text-[15px]'
+        )}
+        id={inputId}
+        inputMode="decimal"
+        onChange={(event) => {
+          const next = event.target.value
+          setText(next)
+          const units = readAmountField(next, decimals).units
+          if (units !== value) onChange(units)
+        }}
+        placeholder="0.00"
+        value={text}
+      />
+      {unit.label ? (
+        <span className="text-muted-foreground shrink-0 text-xs">
+          {unit.label}
+        </span>
+      ) : null}
+    </div>
+  )
+  const hint = message ? (
+    <small
+      className={cn('text-xs', error ? 'text-danger' : 'text-muted-foreground')}
+      id={hintId}
+    >
+      {message}
+    </small>
+  ) : null
+
+  if (layout === 'inline') {
+    return (
+      <div className="grid justify-items-end gap-1.5">
+        <div className="flex items-center gap-3">
+          <Label className="font-normal" htmlFor={inputId}>
+            {label}
+          </Label>
+          {box}
+        </div>
+        {hint}
+      </div>
+    )
+  }
 
   return (
-    <div className="grid gap-2">
+    <div className="grid gap-1.5">
       <Label htmlFor={inputId}>{label}</Label>
-      <div className="flex items-center gap-2">
-        <Input
-          aria-describedby={hintId}
-          aria-invalid={error !== null}
-          autoComplete="off"
-          id={inputId}
-          inputMode="decimal"
-          onChange={(event) => {
-            const next = event.target.value
-            setText(next)
-            const units = readAmountField(next, decimals).units
-            if (units !== value) onChange(units)
-          }}
-          value={text}
-        />
-        {unit.label ? (
-          <span className="text-muted-foreground shrink-0 text-sm font-semibold">
-            {unit.label}
-          </span>
-        ) : null}
-      </div>
-      <small
-        className={cn(
-          'min-h-4 text-xs',
-          error ? 'text-danger' : 'text-muted-foreground'
-        )}
-        id={hintId}
-      >
-        {hint}
-      </small>
+      {box}
+      {hint}
     </div>
   )
 }

@@ -7,6 +7,7 @@ import Link from 'next/link'
 import { useParams, usePathname } from 'next/navigation'
 
 import { TreasuryHeader } from '@/components/shell/treasury-header'
+import { TreasuryPageGate } from '@/components/shell/treasury-page-gate'
 import { TreasurySidebar } from '@/components/shell/treasury-sidebar'
 import { WalletNetworkBanner } from '@/components/wallet-network-banner'
 import { STELLAR_CONFIG } from '@/config'
@@ -103,7 +104,7 @@ export default function TreasuryLayout({ children }: { children: ReactNode }) {
           <div className="flex w-full max-w-[1200px] flex-col gap-6 px-10 pt-8 pb-12 max-sm:px-4">
             <WalletNetworkBanner />
             <GuardianResumeBanner />
-            {children}
+            <TreasuryPageGate page={page}>{children}</TreasuryPageGate>
           </div>
         </div>
       </div>

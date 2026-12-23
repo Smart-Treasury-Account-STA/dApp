@@ -1,5 +1,6 @@
 'use client'
 
+import { useMemo } from 'react'
 import type { ReactNode } from 'react'
 
 import Link from 'next/link'
@@ -28,20 +29,31 @@ import { RoleBadge } from '@/components/shell/role-badge'
 import { ShowNamesButton } from '@/components/shell/show-names-button'
 import { SiteHomeLink } from '@/components/shell/site-home-link'
 import { StaWordmark } from '@/components/shell/sta-logo'
+import { STELLAR_CONFIG } from '@/config'
+import {
+  useListedRoles,
+  useListedTreasuries,
+} from '@/features/access/member-treasuries'
+import type { ListedTreasury } from '@/features/access/member-treasuries'
 import {
   useContextRules,
   useIsGuardian,
-  useMyTreasuries,
+  useTreasurySnapshot,
 } from '@/features/treasury/queries'
 import { useTreasuryContext } from '@/features/treasury/treasury-context'
 import { useMyTreasuryNames } from '@/features/treasury/use-treasury-names'
+import { useTreasuryNavPages } from '@/features/treasury/use-treasury-nav'
+import { shortAddress, treasuryStatus } from '@/lib/display'
+import type { ContractSet } from '@/lib/env'
 import {
   TREASURY_PAGE_LABEL,
   memberRoles,
+  treasuryAccessLine,
   treasuryHref,
   treasuryLabel,
 } from '@/lib/shell'
-import type { TreasuryPage } from '@/lib/shell'
+import type { MemberRole, TreasuryPage } from '@/lib/shell'
+import { toContractSet } from '@/lib/treasuryRegistry/types'
 import { cn } from '@/lib/utils'
 import { useWallet } from '@/providers/wallet-provider'
 
@@ -80,6 +92,81 @@ function NavLink({
   )
 }
 
+/** A treasury's status word once read, for the switcher's line. */
+function useStatusLabel(
+  source: string | null,
+  contracts: ContractSet
+): 'Active' | 'Paused' | 'Frozen' | null {
+  const snapshotQuery = useTreasurySnapshot(source, contracts)
+  return snapshotQuery.data
+    ? treasuryStatus(snapshotQuery.data.status).label
+    : null
+}
+
+/** The open switcher's line for the current treasury. Mounted only while
+ * the menu is open, so the status is not polled on every page. */
+function CurrentAccessLine({
+  contracts,
+  roles,
+}: {
+  contracts: ContractSet
+  roles: readonly MemberRole[]
+}) {
+  const { wallet } = useWallet()
+  const line = treasuryAccessLine(
+    roles,
+    useStatusLabel(wallet.address, contracts)
+  )
+  return line ? (
+    <span className="text-muted-foreground text-xs">{line}</span>
+  ) : null
+}
+
+/** Another treasury My treasuries lists, in the open switcher: its roles
+ * (Signer on the wallet's own once the chain confirms it) and its status
+ * when not active. */
+function SwitcherRow({
+  entry,
+  name,
+  onSelect,
+}: {
+  entry: ListedTreasury
+  name: string | undefined
+  onSelect: () => void
+}) {
+  const { wallet } = useWallet()
+  const { record } = entry
+  const contracts = useMemo(
+    () => toContractSet(record, STELLAR_CONFIG.contracts.defaultAsset),
+    [record]
+  )
+  const roles = useListedRoles(entry, wallet.address, contracts)
+  const line = treasuryAccessLine(
+    roles,
+    useStatusLabel(wallet.address, contracts)
+  )
+  return (
+    <Link
+      className="text-foreground hover:bg-background flex items-center gap-2.5 rounded-lg p-2.5"
+      href={treasuryHref(record.smartAccountId, 'overview')}
+      onClick={onSelect}
+      role="menuitem"
+    >
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span
+          className={cn('truncate text-sm font-medium', !name && 'font-mono')}
+          title={name}
+        >
+          {treasuryLabel(name, record.smartAccountId)}
+        </span>
+        {line ? (
+          <span className="text-muted-foreground text-xs">{line}</span>
+        ) : null}
+      </span>
+    </Link>
+  )
+}
+
 /**
  * The treasury app's left column, as `Main.dc.html`'s `<aside>`: the
  * treasury switcher with the connected wallet's roles and the four
@@ -88,10 +175,11 @@ function NavLink({
 export function TreasurySidebar({ page }: { page: TreasuryPage | null }) {
   const { contracts, name, record, smartAccountId } = useTreasuryContext()
   const { wallet } = useWallet()
-  const treasuriesQuery = useMyTreasuries(wallet.address)
+  const { listed } = useListedTreasuries(wallet.address)
   const rulesQuery = useContextRules(wallet.address, contracts)
   const guardianQuery = useIsGuardian(wallet.address, contracts)
   const namesQuery = useMyTreasuryNames(wallet.address)
+  const navPages = useTreasuryNavPages()
 
   // Without a live session a treasury has no name: its short address stands in.
   const roles = memberRoles({
@@ -101,8 +189,9 @@ export function TreasurySidebar({ page }: { page: TreasuryPage | null }) {
     isGuardian: guardianQuery.data,
   })
   const otherName = (id: string) => namesQuery.data?.[id]
-  const others = (treasuriesQuery.data ?? []).filter(
-    (treasury) => treasury.smartAccountId !== smartAccountId
+  // Every treasury My treasuries lists, the wallet's own first.
+  const others = listed.filter(
+    (entry) => entry.record.smartAccountId !== smartAccountId
   )
 
   return (
@@ -122,18 +211,26 @@ export function TreasurySidebar({ page }: { page: TreasuryPage | null }) {
             type="button"
           >
             <span className="flex items-center justify-between gap-2">
-              <span
-                className={cn(
-                  'text-foreground min-w-0 truncate text-sm font-semibold',
-                  !name && 'font-mono'
-                )}
-                title={name ?? undefined}
-              >
-                {treasuryLabel(name, smartAccountId)}
+              <span className="flex min-w-0 flex-col gap-0.5">
+                <span
+                  className={cn(
+                    'text-foreground truncate text-sm font-semibold',
+                    !name && 'font-mono'
+                  )}
+                  title={name ?? undefined}
+                >
+                  {treasuryLabel(name, smartAccountId)}
+                </span>
+                {/* Unnamed, the line above is the short address already. */}
+                {name ? (
+                  <span className="text-muted-foreground font-mono text-xs">
+                    {shortAddress(smartAccountId)}
+                  </span>
+                ) : null}
               </span>
               <ChevronDown
                 aria-hidden
-                className="text-muted-foreground"
+                className="text-muted-foreground shrink-0"
                 size={16}
               />
             </span>
@@ -172,40 +269,22 @@ export function TreasurySidebar({ page }: { page: TreasuryPage | null }) {
                   >
                     {treasuryLabel(name, smartAccountId)}
                   </span>
-                  {roles.length > 0 ? (
-                    <span className="text-muted-foreground text-xs">
-                      {roles.join(' · ')}
-                    </span>
-                  ) : null}
+                  <CurrentAccessLine contracts={contracts} roles={roles} />
                 </span>
-                <Check aria-hidden className="text-info" size={16} />
+                <Check
+                  aria-hidden
+                  className="text-info"
+                  size={16}
+                  strokeWidth={2.4}
+                />
               </Link>
-              {others.map((treasury) => (
-                <Link
-                  className="text-foreground hover:bg-background flex items-center gap-2.5 rounded-lg p-2.5"
-                  href={treasuryHref(treasury.smartAccountId, 'overview')}
-                  key={treasury.smartAccountId}
-                  onClick={close}
-                  role="menuitem"
-                >
-                  <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                    <span
-                      className={cn(
-                        'truncate text-sm font-medium',
-                        !otherName(treasury.smartAccountId) && 'font-mono'
-                      )}
-                      title={otherName(treasury.smartAccountId)}
-                    >
-                      {treasuryLabel(
-                        otherName(treasury.smartAccountId),
-                        treasury.smartAccountId
-                      )}
-                    </span>
-                    {/* Listed because the registry has this wallet as its
-                        owner; its other roles are not read here. */}
-                    <span className="text-muted-foreground text-xs">Owner</span>
-                  </span>
-                </Link>
+              {others.map((entry) => (
+                <SwitcherRow
+                  entry={entry}
+                  key={entry.record.smartAccountId}
+                  name={otherName(entry.record.smartAccountId)}
+                  onSelect={close}
+                />
               ))}
             </MenuScrollGroup>
             <MenuSeparator />
@@ -230,16 +309,18 @@ export function TreasurySidebar({ page }: { page: TreasuryPage | null }) {
       <ShowNamesButton className="self-start" />
 
       <nav aria-label="Treasury" className="flex flex-col gap-0.5">
-        {NAV.map(({ page: item, icon }) => (
-          <NavLink
-            active={page === item}
-            href={treasuryHref(smartAccountId, item)}
-            icon={icon}
-            key={item}
-          >
-            {TREASURY_PAGE_LABEL[item]}
-          </NavLink>
-        ))}
+        {NAV.filter(({ page: item }) => navPages.includes(item)).map(
+          ({ page: item, icon }) => (
+            <NavLink
+              active={page === item}
+              href={treasuryHref(smartAccountId, item)}
+              icon={icon}
+              key={item}
+            >
+              {TREASURY_PAGE_LABEL[item]}
+            </NavLink>
+          )
+        )}
       </nav>
 
       <div className="grow" />
@@ -248,7 +329,7 @@ export function TreasurySidebar({ page }: { page: TreasuryPage | null }) {
         <span className="flex items-center gap-2">
           <ShieldCheck
             aria-hidden
-            className="text-success"
+            className="text-success-icon"
             size={14}
             strokeWidth={2}
           />

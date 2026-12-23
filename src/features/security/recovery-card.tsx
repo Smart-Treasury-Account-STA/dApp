@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 
-import { CircleCheck } from 'lucide-react'
+import { CircleCheck, Clock } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import {
@@ -25,12 +25,15 @@ export type RecoveryActions = {
   onApply: (requestId: string) => void
 }
 
+/** A line of the live box: the label in amber, the value on the right. */
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <>
-      <dt className="text-muted-foreground">{label}</dt>
-      <dd className="m-0 font-medium">{children}</dd>
-    </>
+    <div className="flex items-baseline justify-between gap-4">
+      <dt className="text-warning shrink-0">{label}</dt>
+      <dd className="m-0 min-w-0 text-right font-medium tabular-nums">
+        {children}
+      </dd>
+    </div>
   )
 }
 
@@ -109,9 +112,11 @@ function OpenRequest({
   const caption = finalizeCaption(item)
 
   return (
-    <div className="bg-warning-soft flex flex-col gap-4 rounded-xl p-4">
-      <strong className="text-warning text-sm">Recovery in progress</strong>
-      <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-6 gap-y-1.5 text-[13px]">
+    <div className="border-caution-border bg-caution-soft flex flex-col gap-3 rounded-xl border p-4">
+      <strong className="text-caution text-sm font-semibold">
+        Recovery in progress
+      </strong>
+      <dl className="m-0 flex flex-col gap-1.5 text-[13px]">
         {opened ? <Row label="Opened">{opened}</Row> : null}
         <Row label="New wallet">
           <span className="font-mono break-all">{item.newWallet}</span>
@@ -131,6 +136,7 @@ function OpenRequest({
       ) : item.approval === 'can-approve' ? (
         <div className="flex flex-wrap items-center gap-3">
           <Button
+            className="self-start"
             disabled={actions.busy}
             onClick={() => actions.onApprove(item.requestId)}
           >
@@ -156,37 +162,44 @@ function OpenRequest({
         </div>
       ) : null}
 
-      <div className="border-warning/30 flex flex-wrap items-center justify-between gap-3 border-t pt-4">
-        {item.review ? (
-          <span className="text-muted-foreground text-[13px]">
-            {item.canCancel
-              ? 'As the recovery admin, you can cancel it.'
-              : 'Only the recovery admin can cancel it.'}
-          </span>
-        ) : (
-          <span className="flex flex-wrap items-center gap-3">
-            <Button
-              disabled={actions.busy || !item.finalizable}
-              onClick={() => actions.onFinalize(item.requestId)}
-              variant="outline"
-            >
-              Finalize recovery
-            </Button>
-            <span className="text-muted-foreground text-[13px]">
-              {caption ?? walletApprovalCountLabel(2)}
-            </span>
-          </span>
-        )}
-        {item.canCancel ? (
+      {item.review ? (
+        <span className="text-muted-foreground text-[13px]">
+          {item.canCancel
+            ? 'As the recovery admin, you can cancel it.'
+            : 'Only the recovery admin can cancel it.'}
+        </span>
+      ) : (
+        <span className="flex flex-wrap items-center gap-3">
+          {/* Filled once it can be finalized, grey while it waits. */}
           <Button
-            disabled={actions.busy}
-            onClick={() => actions.onCancel(item.requestId)}
-            variant="destructive"
+            className="disabled:bg-disabled disabled:text-disabled-foreground disabled:opacity-100"
+            disabled={actions.busy || !item.finalizable}
+            onClick={() => actions.onFinalize(item.requestId)}
           >
-            Cancel recovery
+            Finalize recovery
           </Button>
-        ) : null}
-      </div>
+          {caption ? (
+            <span className="text-warning flex items-center gap-1.5 text-[13px] tabular-nums">
+              <Clock aria-hidden className="shrink-0" size={14} />
+              {caption}
+            </span>
+          ) : (
+            <span className="text-muted-foreground text-[13px]">
+              {walletApprovalCountLabel(2)}
+            </span>
+          )}
+        </span>
+      )}
+      {item.canCancel ? (
+        <Button
+          className="self-start"
+          disabled={actions.busy}
+          onClick={() => actions.onCancel(item.requestId)}
+          variant="destructive"
+        >
+          Cancel recovery
+        </Button>
+      ) : null}
     </div>
   )
 }
@@ -199,8 +212,8 @@ function FinalizedRequest({
   item: Extract<RecoveryItem, { kind: 'finalized' }>
 }) {
   return (
-    <div className="bg-warning-soft flex flex-col gap-3 rounded-xl p-4">
-      <strong className="text-warning text-sm">
+    <div className="border-caution-border bg-caution-soft flex flex-col gap-3 rounded-xl border p-4">
+      <strong className="text-caution text-sm font-semibold">
         Recovery finalized, not applied yet.
       </strong>
       <span className="text-[13px]">
@@ -284,7 +297,11 @@ export function RecoveryCard({
         </span>
       ) : view.kind === 'idle' ? (
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <span className="text-muted-foreground text-sm">
+          {/* Not the mockup's "No recovery in progress.": a request opened
+              outside the app and older than the RPC's event window cannot
+              be found, so the page never says none exists
+              (recoveryRequests.ts). */}
+          <span className="text-neutral text-sm">
             No recovery request found.
           </span>
           <StartButton actions={actions} start={view.start} />

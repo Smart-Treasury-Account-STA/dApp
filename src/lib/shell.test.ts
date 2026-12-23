@@ -10,8 +10,10 @@ import {
   overviewSubPageHref,
   sessionActiveFor,
   themeToggle,
+  treasuryAccessLine,
   treasuryHref,
   treasuryLabel,
+  treasuryNavPages,
   treasuryPageFromPath,
   walletDisplayName,
 } from './shell'
@@ -190,6 +192,80 @@ describe('memberRoles', () => {
         isGuardian: undefined,
       })
     ).toEqual([])
+  })
+})
+
+describe('treasuryNavPages', () => {
+  const ALL = ['overview', 'payments', 'members', 'security']
+  const GUARDIAN = ['overview', 'security']
+  const read = <T>(data: T) => ({ status: 'success' as const, data })
+  const pending = { status: 'pending' as const, data: undefined }
+  const failed = { status: 'error' as const, data: undefined }
+  const guardianOnly = {
+    walletAddress: WALLET,
+    creatorAddress: OTHER,
+    rules: read([rule([OTHER])]),
+    isGuardian: read(true),
+  }
+
+  it('gives a wallet that is only a guardian Overview and Security', () => {
+    expect(treasuryNavPages(guardianOnly)).toEqual(GUARDIAN)
+  })
+
+  it('keeps every page for a guardian that also signs', () => {
+    expect(
+      treasuryNavPages({ ...guardianOnly, rules: read([rule([WALLET])]) })
+    ).toEqual(ALL)
+  })
+
+  it('keeps every page for the creator, even when only a guardian on chain', () => {
+    expect(
+      treasuryNavPages({ ...guardianOnly, creatorAddress: WALLET })
+    ).toEqual(ALL)
+  })
+
+  it('never hides a page while the rules are unread or unreadable', () => {
+    expect(treasuryNavPages({ ...guardianOnly, rules: pending })).toEqual(ALL)
+    expect(treasuryNavPages({ ...guardianOnly, rules: failed })).toEqual(ALL)
+  })
+
+  it('never hides a page while the guardian check is unread or unreadable', () => {
+    expect(treasuryNavPages({ ...guardianOnly, isGuardian: pending })).toEqual(
+      ALL
+    )
+    expect(treasuryNavPages({ ...guardianOnly, isGuardian: failed })).toEqual(
+      ALL
+    )
+  })
+
+  it('keeps every page for a wallet with no role, and without a wallet', () => {
+    expect(
+      treasuryNavPages({ ...guardianOnly, isGuardian: read(false) })
+    ).toEqual(ALL)
+    expect(treasuryNavPages({ ...guardianOnly, walletAddress: null })).toEqual(
+      ALL
+    )
+  })
+})
+
+describe('treasuryAccessLine', () => {
+  it('joins the roles as the switcher lists them', () => {
+    expect(treasuryAccessLine(['Owner', 'Signer'], 'Active')).toBe(
+      'Owner · Signer'
+    )
+  })
+
+  it('adds the status when the treasury is not active', () => {
+    expect(treasuryAccessLine(['Signer'], 'Paused')).toBe('Signer · Paused')
+    expect(treasuryAccessLine(['Guardian'], 'Frozen')).toBe('Guardian · Frozen')
+  })
+
+  it('says nothing of a status not read yet', () => {
+    expect(treasuryAccessLine(['Guardian'], null)).toBe('Guardian')
+  })
+
+  it('is empty without a role or a status to show', () => {
+    expect(treasuryAccessLine([], 'Active')).toBe('')
   })
 })
 

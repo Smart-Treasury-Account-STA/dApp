@@ -4,7 +4,7 @@ import { useMemo } from 'react'
 
 import Link from 'next/link'
 
-import { Wallet } from 'lucide-react'
+import { ChevronLeft, Wallet } from 'lucide-react'
 
 import { AccessHeader } from '@/components/shell/access-header'
 import { PageHeading } from '@/components/shell/page-heading'
@@ -66,19 +66,29 @@ export default function NewTreasuryPage() {
   return (
     <div className="bg-background text-foreground min-h-screen">
       <AccessHeader />
-      <main className="mx-auto flex max-w-[1200px] flex-col gap-7 px-10 pt-10 pb-16 max-sm:px-4">
+      <main className="mx-auto flex max-w-[1120px] flex-col gap-6 px-10 pt-8 pb-16 max-sm:px-4">
         <WalletNetworkBanner />
 
-        <nav aria-label="Breadcrumb" className="text-muted-foreground text-sm">
-          <Link className="hover:text-foreground" href="/treasuries">
+        <nav
+          aria-label="Breadcrumb"
+          className="text-muted-foreground flex items-center gap-1.5 text-[13px]"
+        >
+          <Link
+            className="hover:text-foreground inline-flex items-center gap-1"
+            href="/treasuries"
+          >
+            <ChevronLeft aria-hidden size={14} />
             My treasuries
           </Link>
-          <span aria-hidden> / </span>
-          <span className="text-foreground">Create treasury</span>
+          <span aria-hidden className="text-faint">
+            /
+          </span>
+          <span aria-current="page" className="text-foreground font-medium">
+            Create treasury
+          </span>
         </nav>
 
-        {/* The wizard draws the title itself, in the column that stays in
-            view with its steps. */}
+        {/* The wizard titles each step inside its card, as the mockup. */}
         {state.kind === 'wizard' ? null : (
           <PageHeading>Create treasury</PageHeading>
         )}

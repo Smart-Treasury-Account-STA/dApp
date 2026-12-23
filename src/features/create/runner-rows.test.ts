@@ -4,6 +4,7 @@ import { type RunnerState, initialRunnerState, runnerReducer } from './runner'
 import {
   finishLaterNote,
   pendingAfterCreation,
+  rowLines,
   runnerRows,
 } from './runner-rows'
 
@@ -199,6 +200,62 @@ describe('finishLaterNote', () => {
     expect(finishLaterNote({ guardians: true, limits: true })).toBe(
       'Closed the page by mistake? Your treasury already exists. Finish adding guardians from the banner on your treasury, then enable payments and set the limits on its Security page.'
     )
+  })
+})
+
+describe('rowLines', () => {
+  const progressed = () => {
+    let s = base(true)
+    s = runnerReducer(s, { type: 'succeeded', id: 'session' })
+    s = runnerReducer(s, { type: 'started', id: 'deploy' })
+    return rows(s)
+  }
+
+  it('titles the row the wallet is asked for with the prompt, the action below', () => {
+    expect(rowLines(progressed()[1])).toEqual({
+      title: 'Confirm in your wallet · 2 of 4',
+      sub: 'Create Ops',
+      aside: null,
+    })
+  })
+
+  it('puts Approved i of n on the right of a done row', () => {
+    expect(rowLines(progressed()[0])).toEqual({
+      title: 'Sign in to STA',
+      sub: null,
+      aside: 'Approved 1 of 4',
+    })
+  })
+
+  it('keeps the action as the title of a row that does not prompt', () => {
+    let s = base(false)
+    s = runnerReducer(s, {
+      type: 'succeeded',
+      id: 'deploy',
+      deployed: {
+        smartAccountId: 'C',
+        policyEngineId: 'C',
+        intentRegistryId: 'C',
+        recoveryManagerId: 'C',
+        transferAdapterId: 'C',
+        splitAdapterId: 'C',
+        txHash: 'H',
+      },
+    })
+    s = runnerReducer(s, { type: 'started', id: 'register' })
+    expect(rowLines(rows(s)[1])).toEqual({
+      title: 'Save treasury details',
+      sub: 'Saving…',
+      aside: null,
+    })
+  })
+
+  it('says a pending row has nothing to add', () => {
+    expect(rowLines(progressed()[3])).toEqual({
+      title: 'Add Ana as a guardian',
+      sub: null,
+      aside: null,
+    })
   })
 })
 
