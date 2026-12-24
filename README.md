@@ -6,13 +6,13 @@ The contract integration model follows the Smart Treasury Account contract speci
 
 ## Documentation
 
-Architecture notes, the developer guide, and the engineering standards this repository follows are maintained outside the public repository, in the workspace `agent/` knowledge base:
+Architecture notes and the engineering standards this repository follows are maintained outside the public repository, in the workspace's `.rness/` context (it replaced `agent/` on 2026-12-17):
 
-- `agent/docs/dapp/technical-documentation.md`: architecture, required dApp features, services, APIs, relayer model, data model, and security boundaries.
-- `agent/docs/dapp/developer-guide.md`: setup, environment configuration, local testing, wallet validation, scheduled payment testing, relayer operation, and extension workflow.
-- `agent/standards/`: engineering, architecture, Next.js, UI, blockchain, deployment, and CI standards.
+- `.rness/docs/dapp/technical-documentation.md`: architecture, required dApp features, services, APIs, relayer model, data model, and security boundaries.
+- `.rness/docs/dapp/developer-guide.md`: setup, environment configuration, local testing, wallet validation, scheduled payment testing, relayer operation, and extension workflow.
+- `.rness/standards/`: engineering, architecture, Next.js, UI, blockchain, deployment, and CI standards.
 
-Operator-facing documentation ships with the production release and will live in this repository.
+In this repository, [`docs/DEVELOPER_GUIDE.md`](docs/DEVELOPER_GUIDE.md) is the contract-call reference, and the Tranche 2 and 3 verification reports are in [`docs/`](docs/). Public documentation, the user guide included, is at [smarttreasury.io/docs](https://smarttreasury.io/docs).
 
 ## Prerequisites
 
@@ -44,7 +44,7 @@ pnpm test
 pnpm build
 ```
 
-CI runs the same gate, plus `pnpm audit --prod --audit-level=high` once the dependency-audit change is merged.
+CI runs the same gate, plus `pnpm audit --prod --audit-level=high` (since `6201fa9`, 2026-12-11): a high or critical advisory in a production dependency fails the build.
 
 ## Relayer Runner
 

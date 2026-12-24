@@ -11,6 +11,18 @@
 [docs]: https://smarttreasury.io/docs
 [npm]: https://www.npmjs.com/package/sta-sdk
 
+> **Update 2026-12-24.** This report records what was verified on 2026-09-11, and its body is kept as it was then. Since 2026-12-24 the production dApp runs a new interface, built from `main` at [`3fc3fc0`][dapp-3fc3fc0] ([CI run 51476778140][dapp-ci-3fc3fc0]: format, lint, typecheck, 2,446 tests in 144 files, build). That release carries the fixes for the Stellar team's Tranche 3 review. Where a statement below is no longer true, a dated note says so. In short:
+>
+> - The console sections this report names (**Scheduled payment relayer**, **Queue relayer**, **Execute**, the "Treasury state" panel) no longer exist. Scheduled payments are followed in Upcoming and Activity.
+> - The relayer was down before this release: every production run in the 72 hours of logs read on 2026-12-01 answered 500, most likely because `@stellar/stellar-sdk` 16.2 cannot decode mainnet's Protocol 30 ledger header (inferred from the SDK version, not observed). Runs answer 200 again since 2026-12-24 00:52 UTC.
+> - The recovery screens, a history view (Activity), relayer alerts, the wallet network check and a CSPRNG nonce are now live; the scope notes below say what each still lacks.
+> - Every mainnet contract instance and WASM code entry runs out of TTL around 2027-01-07 (read on 2026-12-24) unless it is extended; no extension had been sent on that date.
+>
+> The current state is on the docs [Status][docs-status] page.
+
+[dapp-3fc3fc0]: https://github.com/Smart-Treasury-Account-STA/dApp/commit/3fc3fc0a642255a16a03e65d5d01f4f25888e639
+[dapp-ci-3fc3fc0]: https://github.com/Smart-Treasury-Account-STA/dApp/actions/runs/51476778140
+
 ---
 
 ## At a glance
@@ -30,7 +42,7 @@
 
 ## Quick verification path
 
-1. **Open the production dApp** at [smarttreasury.io/app][app]. The header reads `Stellar mainnet`; `/app` opens the documented example treasury, and `/app/treasuries` lists the treasuries a wallet owns.
+1. **Open the production dApp** at [smarttreasury.io/app][app]. The header reads `Stellar mainnet`; `/app` opens the documented example treasury, and `/app/treasuries` lists the treasuries a wallet owns. _Update 2026-12-24: `/app` now opens the sign-in page, and My treasuries follows once a wallet is connected._
 2. **Open a mainnet transaction** on stellar.expert — for example the relayer's execution of a scheduled payment, [`b1315be9…`][tx-relayer], sent by executor `GCCPEHVE…LIN6`. Every flow and its transactions are listed under [Deliverable 2][d2].
 3. **Read the mainnet treasury with the SDK** — read-only, no key needed. Command and expected output are under [Deliverable 1][d1].
 4. **Repeat the flow on a treasury of your own** with the [Testing support guide][docs-testing]: step by step, with expected results and the intended rejections, for well under 1 XLM of fees.
@@ -126,6 +138,7 @@ STA_NETWORK=mainnet STA_MAINNET_RPC_URL=https://soroban-rpc.mainnet.stellar.gate
 - **Tests:** 52.
 - **Examples.** One runnable example per documented flow — read treasury, transfer, split, scheduled payment + cancel, event parsing — on testnet by default, on mainnet with `STA_NETWORK=mainnet`. The [README][sdk-readme]'s versioning table states which deployment each release targets (0.2.1 → mainnet record §4–§5).
 - **Consumed by the dApp.** The dApp pins `sta-sdk` `0.2.1` exactly and builds on it: the four payment flows call `prepare*`, the relayer `prepareRelayerExecution`, treasury deployment `buildClassicAuthEntry`, and state reads go through the `state` module.
+  - _Update 2026-12-24: the four payment flows no longer call `prepare*`._ Since [`d638619`][dapp-d638619] (on mainnet since 2026-12-24), every write the treasury authorizes goes through one dApp function, `prepareSmartAccountWrite` ([`src/lib/stellarClient.ts`][dapp-prepare-write]). It is built from the SDK's parts (`discoverSmartAccountInvocation`, `buildSmartAccountAuthEntries`, `resolveContextRuleIds`, `inclusionFee` and the argument encoders), and it checks the discovered authorization tree (its root is the requested call; it reaches nothing outside the treasury's contracts and the asset paid) before the wallet signs. The SDK's `prepare*` discover and sign in one call, with no point to check in between. The relayer, deployment and state reads still use the SDK as described.
 - **What stays in the dApp** has no SDK equivalent: the wallet signing callback, receipt handling, the context-rule selection UX, SAC balance and instance-storage reads, and the scheduled-intent event scan.
 
 ### Scope notes (not blocking)
@@ -137,6 +150,8 @@ STA_NETWORK=mainnet STA_MAINNET_RPC_URL=https://soroban-rpc.mainnet.stellar.gate
 - **Timelocked flows** (guardian freeze and recovery, adapter change: ~24 h, 17 280 ledgers) are wired but not exercised on mainnet; they were exercised end to end on testnet ([`TESTNET_FACTORY_DEPLOYMENT.md`][sc-testnet-factory] §14, [`TESTNET_DEPLOYMENT.md`][sc-testnet] §5).
 - **No independent third-party audit** — out of scope per the submission, and claimed nowhere (the docs site footer says so).
 
+[dapp-d638619]: https://github.com/Smart-Treasury-Account-STA/dApp/commit/d638619e3e811f5bf60a3563c0c351fbf301d3d1
+[dapp-prepare-write]: https://github.com/Smart-Treasury-Account-STA/dApp/blob/3fc3fc0a642255a16a03e65d5d01f4f25888e639/src/lib/stellarClient.ts#L509-L578
 [sc-mainnet-md]: https://github.com/Smart-Treasury-Account-STA/smart-contracts/blob/0aaf5d319491dff5f17c79e04e0fa50b34690371/docs/MAINNET_DEPLOYMENT.md
 [sc-mainnet-tx]: https://github.com/Smart-Treasury-Account-STA/smart-contracts/blob/0aaf5d319491dff5f17c79e04e0fa50b34690371/docs/MAINNET_TESTING_TRANSACTIONS.md
 [sc-testnet-factory]: https://github.com/Smart-Treasury-Account-STA/smart-contracts/blob/0aaf5d319491dff5f17c79e04e0fa50b34690371/docs/TESTNET_FACTORY_DEPLOYMENT.md
@@ -199,6 +214,11 @@ Treasury `CAAIQLZP…OXSC3` was deployed and operated from the production consol
 
 ### Relayer monitoring for the scheduled payment flow
 
+> **Update 2026-12-24.** This section describes the console as it was on 2026-09-11. Two things changed since:
+>
+> - **Outage.** Every production run in the 72 hours of logs read on 2026-12-01 answered 500. The cause is inferred, not observed: mainnet's Protocol 30 ledger header cannot be decoded by `@stellar/stellar-sdk` 16.2, and a run reads the latest ledger first. When the failures began is not recorded. The fix (`@stellar/stellar-sdk` 16.4.1) reached production on 2026-12-24; runs answer 200 since 00:52 UTC that day.
+> - **Interface.** The job cards, **Queue relayer** and **Execute** are gone. A scheduled payment is queued when it is created, and followed in Upcoming and Activity. The relayer itself now stores each job's next due ledger (a recurring payment pays each child once), isolates and backs off failing jobs, caps executions per treasury per run, refuses too-short intervals and too many jobs per treasury at queue time, and posts alerts (low executor balance, failed runs, jobs at the attempt cap, a lagging indexer) to a webhook when one is configured.
+
 - **Monitoring view.** The console's **Scheduled payment relayer** section lists each job with its intent id, `child_sequence`, status (`scheduled` / `executing` / `executed` / `failed`), the relayer's last note, the ledger window, and a link to the execution transaction. **Execute** is disabled on terminal jobs and while another run holds the job; **Queue relayer** turns into **Queued**.
 - **Execution safety.** Jobs live in Neon Postgres with optimistic versioning and a five-minute executing lease, so two instances never submit the same child. Before each submission the relayer re-reads the canonical intent and `is_child_executed` on chain and enforces the ledger window; the contract stays the authority.
 - **No authority for the executor.** `execute_scheduled_payment(intent_id, child_sequence)` takes nothing else from its caller: the executor key holds no funds and cannot change asset, destination, amount, policy version or window.
@@ -220,17 +240,25 @@ Treasury `CAAIQLZP…OXSC3` was deployed and operated from the production consol
 
   CI now runs `pnpm audit --prod --audit-level=high` on every push and pull request, so a new high or critical advisory in a production dependency fails the build instead of going unnoticed.
 
+  _Update 2026-12-24: measured again on `main` at `3fc3fc0`._ `pnpm audit --prod` reports 2 moderate advisories and no high or critical one: [GHSA-rfgr-cjwv-66j6][ghsa-semver] (ReDoS in `semver` range parsing), reached through `next` › `styled-jsx` › `@babel/core`. `pnpm audit` over all dependencies reports 5 (1 low, 4 moderate). The CI gate passes, since it fails only on high or critical. The "none in production dependencies" above was true when written and no longer is.
+
 ### Scope notes — not yet complete, stated publicly
 
 These deliverable-description items are not yet complete. All are stated publicly on the docs [Status][docs-status] and [Operator guide][docs-operators] pages.
 
 - **Recovery screens.** Guardians can be added and checked in the console; freeze, recovery request, approval and finalization run through the SDK or the CLI.
+  - _Update 2026-12-24: built and live._ Security covers pause, resume and freeze, a guardian's freeze (request, then a permissionless apply), and opening, approving, finalizing, applying and cancelling a recovery. It acts only on recoveries it shaped itself (the new owner as the only signer, no policy); others are listed and can only be cancelled. It warns before a freeze but does not refuse one on a treasury with no active guardian. Not yet exercised on mainnet, where the ~24 h timelocks are real.
 - **Audit-history view.** Policy-version changes, replay attempts, recovery and pause/freeze transitions are typed events, parseable with the SDK (`parseContractEvents`, [`examples/parse-events.ts`][sdk-parse-events]), but the console has no history view yet; its scheduled-payment list is built from `IntentCreated` events.
+  - _Update 2026-12-24: built and live, with limits._ Activity lists payments, deposits, cancellations, and signer, rule, policy-version, guardian, pause, freeze and recovery changes, read from the typed events by an hourly indexer and kept in Postgres; scheduled payments are kept there too, so they no longer depend on RPC event retention. Only the treasury creator, signed in, reads Activity, and it holds only what the indexer has seen (its first pass reaches back about seven days). Replay attempts do not appear: a rejected replay fails its transaction and leaves no event.
 - **Alerting.** A failed run is retried by QStash and reported to its failure callback. There are no dedicated alerts yet for a low executor balance, a missed window or RPC unavailability, and no structured logging beyond QStash's per-run response log. The documented fallback is the two manual paths above (console **Execute**, `pnpm relayer:run`).
+  - _Update 2026-12-24: built and live._ The relayer and the indexer alert on an executor balance below a minimum (50 XLM by default), a run in which jobs failed, jobs held at the attempt cap, and an indexer falling behind: each kind at most once an hour, to a webhook when `RELAYER_ALERT_WEBHOOK_URL` is set, and logged otherwise. The console **Execute** is gone; `pnpm relayer:run` remains.
 - **Network selection.** One deployment per network (production = mainnet; testnet runs locally), no in-app switch. The wallet's active network is not checked before signing; a signature for the wrong network is refused by the network (`txBadAuth`) and shown by name.
+  - _Update 2026-12-24._ The testnet deployment is public at `testnet.smarttreasury.io/app` since 2026-12-13. Before every signature the dApp asks the wallet for its network and refuses on a reported mismatch. Five of the seven wallets offered cannot report it; signing then goes ahead, and the passphrase bound into the signature still makes a wrong-network signature invalid.
 - **RPC headers.** Supported by the SDK (`NetworkConfig.rpcHeaders`), not yet passed by the dApp; production uses a URL-keyed public RPC.
 - **Minor.** The payment form's replay nonce is drawn with `Math.random()` (a repeat is refused by `is_nonce_used`; the SmartAccount authorization nonce comes from the SDK's CSPRNG). `/api/treasuries` has no rate limit (each registration is ownership-checked on chain first).
+  - _Update 2026-12-24: the payment nonce now comes from `crypto.getRandomValues`._ Registration now also checks each contract's code against the published hashes, at registration and each time a treasury is opened. `/api/treasuries` still has no rate limit.
 
+[ghsa-semver]: https://github.com/advisories/GHSA-rfgr-cjwv-66j6
 [dapp-network]: https://github.com/Smart-Treasury-Account-STA/dApp/blob/ddffe066dbc39c16733105da1dc7da1929837034/src/lib/network.ts
 [dapp-qstash]: https://github.com/Smart-Treasury-Account-STA/dApp/blob/ddffe066dbc39c16733105da1dc7da1929837034/src/lib/relayer/qstash.ts
 [dapp-readme]: https://github.com/Smart-Treasury-Account-STA/dApp/blob/ddffe066dbc39c16733105da1dc7da1929837034/README.md
@@ -279,6 +307,8 @@ All published on the VitePress site ([`docs`][gh-docs] repo, `main`); every page
 
 The docs state the limits above in plain terms — no third-party audit (site footer), no recovery screen, any-one-of-N rules not deployed — rather than describing planned work as live.
 
+_Update 2026-12-24:_ the recovery screens now exist. The Operator guide and the Testing support guide still walk through the console of 2026-09-11; a walkthrough of the new interface is not written yet.
+
 [docs-sdk]: https://smarttreasury.io/docs/sdk/
 [docs-release]: https://smarttreasury.io/docs/operators/release-checklist
 [docs-issues]: https://smarttreasury.io/docs/operators/reporting-issues
@@ -304,3 +334,5 @@ All three completion criteria are met on Stellar mainnet:
 3. A wallet-network check before signing; RPC headers in the dApp; a CSPRNG for the payment nonce; a rate limit on `/api/treasuries`.
 4. Multi-signer: deploy `threshold_policy` for any-one-of-N, or build the shared Entry A for M-of-N.
 5. An independent audit before treasuries hold significant value.
+
+_Update 2026-12-24:_ items 1 and 2 (alerts, not the structured logs or the runbook) and, from item 3, the wallet-network check and the CSPRNG nonce are live on mainnet. Still open: RPC headers, the rate limit, item 4, item 5, and two items from the Stellar review: a recurring TTL extension for contract instances, WASM code and the factory (only an operator script exists, and only live scheduled payments are extended automatically), and adding a treasury by address or updating its owner after a recovery.

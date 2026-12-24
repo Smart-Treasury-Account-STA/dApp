@@ -15,11 +15,11 @@ this system are explained in full in §3.
 
 - **Framework**: Next.js 16 (App Router), TypeScript strict mode.
 - **Wallet connectivity**: Stellar Wallets Kit (`@creit.tech/stellar-wallets-kit`, pinned to 1.9.5 and patched, see §2.1), via `src/lib/wallet.ts` and `src/providers/wallet-provider.tsx`. Freighter is the wallet every flow has been validated with; xBull, Albedo, LOBSTR, Rabet, Hana and Klever are offered too.
-- **Chain interaction**: `@stellar/stellar-sdk ^16.2.0` through `sta-sdk` — no generated per-contract client bindings, deliberately (see the `sta-sdk` package's README). `src/lib/stellarClient.ts` keeps only what has no SDK equivalent or is this dApp's own UX policy.
+- **Chain interaction**: `@stellar/stellar-sdk ^16.4.1` (16.2 cannot decode mainnet's Protocol 30 ledger header) through `sta-sdk` — no generated per-contract client bindings, deliberately (see the `sta-sdk` package's README). `src/lib/stellarClient.ts` keeps only what has no SDK equivalent or is this dApp's own UX policy.
 - **Contracts**: seven Soroban packages — `account_factory`, `smart_account`, `policy_engine`, `intent_registry`, `recovery_manager`, `transfer_adapter`, `split_adapter` — plus the shared, stateless `webauthn_verifier` (not used by this dApp; passkey signers are out of scope).
 - **Relayer**: a self-operated Node service (`src/lib/relayer/`, `src/app/api/relayer/*`, `scripts/run-relayer.mjs`) that executes scheduled payments on behalf of every treasury it's configured as executor for.
 - **Treasury registry**: an off-chain store (`src/lib/treasuryRegistry/`) recording which contract addresses belong to which deployed treasury — the only record of this mapping, since no on-chain getter exposes a `smart_account`'s pinned sub-contract addresses (see §2.2).
-- **SDK**: `sta-sdk` (npm, pinned to `0.2.1`; an SDK release reaches this dApp only through an explicit bump) — auth-entry construction, transaction preparation, typed event parsing, and typed state reads for the Smart Treasury Account contracts. This dApp depends on it rather than keeping a private copy: the four payment flows call its `prepare*`, the relayer its `prepareRelayerExecution` and reads, deploy its `buildClassicAuthEntry`, and every state read goes through its `state` module. What stays local: the wallet `SigningCallback` (`walletSigningCallback`), the receipt-shaped submit, context-rule selection, SAC balance reads, instance-storage reads, and the intent event scan.
+- **SDK**: `sta-sdk` (npm, pinned to `0.2.1`; an SDK release reaches this dApp only through an explicit bump) — auth-entry construction, transaction preparation, typed event parsing, and typed state reads for the Smart Treasury Account contracts. This dApp depends on it rather than keeping a private copy: the relayer calls its `prepareRelayerExecution` and reads, deploy its `buildClassicAuthEntry`, and state reads go through its read functions. The four payment flows do **not** call its `prepare*` (since `d638619`, 2026-12-11; on mainnet since 2026-12-24): every write the treasury authorizes goes through `prepareSmartAccountWrite` in `src/lib/stellarClient.ts`, which uses the SDK's `discoverSmartAccountInvocation`, `buildSmartAccountAuthEntries`, `resolveContextRuleIds`, `inclusionFee` and argument encoders, and checks the discovered authorization tree (root pinned to the requested call, no contract outside the treasury and the asset paid) before the wallet signs. `prepare*` discovers and signs in one call, with no point to check in between. What stays local: the wallet `SigningCallback` (`walletSigningCallback`, wrapped by `scopedSigningCallback`), the receipt-shaped submit, context-rule selection, SAC balance reads, and instance-storage reads.
 
 Every treasury-aware function and component in this dApp takes an optional
 `contracts: ContractSet` parameter (default: the single env-configured
@@ -28,6 +28,8 @@ serves both the default treasury (`/`) and any number of user-deployed
 ones (`/treasuries/[smartAccountId]`).
 
 ## 2. The user journey, end to end
+
+> **Update 2026-12-24.** The section names below ("Payment section", "Schedule section", "Relayer section", the "Deploy new treasury" button) belong to the console that the new interface replaced in production on 2026-12-24. The contract calls and most of the `src/lib` functions named here are unchanged; the screens are now the creation wizard (`/treasuries/new`), Payments, Upcoming, Activity, Members and Security. Scheduled payments are queued with the relayer when they are created, and there is no job list or **Execute** button in the UI.
 
 ### 2.1 Connect a wallet
 
@@ -91,13 +93,16 @@ new contract addresses. The `/treasuries` page then registers this record
 
 No Soroban getter exposes a `smart_account`'s pinned sub-contract
 addresses — the only place that mapping exists is `DeployedAccount`'s
-one-time return value. `src/lib/treasuryRegistry/` persists it
-(`.treasuries/treasuries.json`) via `POST /api/treasuries`.
+one-time return value. `src/lib/treasuryRegistry/` persists it (the
+`treasuries` table in Postgres) via `POST /api/treasuries`.
 
-This route has **no admin-token gate** — instead, `verifyTreasuryOwnership`
-(`src/lib/treasuryRegistry/verify.ts`) simulates
-`smart_account.get_owner()` at the claimed address and confirms it
-matches the claimed owner before persisting anything. A claim for a
+This route has **no admin-token gate** — instead, `verifyTreasuryRegistration`
+(`src/lib/treasuryRegistry/verify.ts`) reads the owner and the linked
+contracts from the chain at the claimed address and confirms they match the
+claim, then `verifyTreasuryCode` checks every contract's executable hash
+against the pins in `src/lib/contractPins.ts`, before persisting anything.
+The same code check runs each time a treasury is opened
+(`GET /api/treasuries/[smartAccountId]`, 409 on a mismatch). A claim for a
 treasury whose real on-chain owner doesn't match is rejected outright.
 A second, _disagreeing_ registration claim for an already-registered
 `smartAccountId` is rejected with a `TreasuryConflictError` (HTTP 409)
