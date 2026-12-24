@@ -16,7 +16,7 @@
 > - The console sections this report names (**Scheduled payment relayer**, **Queue relayer**, **Execute**, the "Treasury state" panel) no longer exist. Scheduled payments are followed in Upcoming and Activity.
 > - The relayer was down before this release: every production run in the 72 hours of logs read on 2026-12-01 answered 500, most likely because `@stellar/stellar-sdk` 16.2 cannot decode mainnet's Protocol 30 ledger header (inferred from the SDK version, not observed). Runs answer 200 again since 2026-12-24 00:52 UTC.
 > - The recovery screens, a history view (Activity), relayer alerts, the wallet network check and a CSPRNG nonce are now live; the scope notes below say what each still lacks.
-> - Every mainnet contract instance and WASM code entry runs out of TTL around 2027-01-07 (read on 2026-12-24) unless it is extended; no extension had been sent on that date.
+> - Every mainnet contract instance and WASM code entry had 14.4 to 16.1 days of TTL left on 2026-12-24. The same day `scripts/extend-ttl.mjs` extended all of them to 90 days (transactions `174db01d…` and `98efaf79…`); the next extension is due before about 2027-03-24, and nothing sends it automatically.
 >
 > The current state is on the docs [Status][docs-status] page.
 
