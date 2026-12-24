@@ -35,6 +35,7 @@ import {
   footerPayment,
   nextPaymentJob,
 } from '@/features/access/card-footer'
+import { memberListingNote } from '@/features/access/member-note'
 import {
   useListedRoles,
   useListedTreasuries,
@@ -408,9 +409,8 @@ const EMPTY_FEATURES = [
 ]
 
 /**
- * What the "sign for or protect" listing says under the cards: how to turn
- * it on, that it is still looking, or what it could not read. Silent once
- * everything was read.
+ * What the "sign for or protect" listing says (`memberListingNote`): one
+ * line, and on the empty page the only Sign in.
  */
 function MemberListingNote({
   hasTreasuries,
@@ -424,54 +424,41 @@ function MemberListingNote({
   const { wallet } = useWallet()
   const { open } = useSessionFor(wallet.address)
   const [busy, setBusy] = useState(false)
+  const note = memberListingNote({ hasTreasuries, listing, sessionAvailable })
 
-  if (listing.status === 'off') {
-    if (!sessionAvailable) return null
-    return (
-      <p className="text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-        Sign in to also list the treasuries you sign for or protect, where their
-        creator named this wallet.
-        <Button
-          className="h-7 px-2 text-xs"
-          disabled={busy}
-          onClick={() => {
-            setBusy(true)
-            void open().finally(() => setBusy(false))
-          }}
-          type="button"
-          size="sm"
-          variant="ghost"
-        >
-          Sign in
-        </Button>
-      </p>
-    )
+  switch (note.kind) {
+    case 'none':
+      return null
+    case 'warning':
+      return <p className="text-warning m-0 text-xs">{note.text}</p>
+    case 'hint':
+      return <p className="text-muted-foreground m-0 text-xs">{note.text}</p>
+    case 'info':
+    case 'sign-in':
+      return (
+        <div className="text-muted-foreground flex flex-wrap items-start justify-center gap-x-3 gap-y-2 text-[13px] leading-normal">
+          <p className="m-0 flex items-start gap-2">
+            <Info aria-hidden className="mt-0.5 shrink-0" size={16} />
+            {note.text}
+          </p>
+          {note.kind === 'sign-in' ? (
+            <Button
+              className="h-7 px-2.5 text-[13px]"
+              disabled={busy}
+              onClick={() => {
+                setBusy(true)
+                void open().finally(() => setBusy(false))
+              }}
+              size="sm"
+              type="button"
+              variant="outline"
+            >
+              Sign in
+            </Button>
+          ) : null}
+        </div>
+      )
   }
-  if (listing.status === 'error') {
-    return (
-      <p className="text-warning text-xs">
-        Could not load the treasuries you sign for or protect.
-      </p>
-    )
-  }
-  if (listing.status === 'loading' && hasTreasuries) {
-    return (
-      <p className="text-muted-foreground text-xs">
-        Looking for the treasuries you sign for or protect…
-      </p>
-    )
-  }
-  if (listing.unchecked > 0) {
-    return (
-      <p className="text-warning text-xs">
-        {listing.unchecked === 1
-          ? 'Could not check 1 treasury where you were named a guardian or signer.'
-          : `Could not check ${listing.unchecked} treasuries where you were named a guardian or signer.`}{' '}
-        Reload the page to try again.
-      </p>
-    )
-  }
-  return null
 }
 
 /**
@@ -532,7 +519,9 @@ export function TreasuryList() {
           actions={
             wallet.address ? (
               <>
-                <ShowNamesButton />
+                {/* Nothing to name on an empty page: its member line holds
+                    the Sign in. */}
+                {hasTreasuries ? <ShowNamesButton /> : null}
                 {hasTreasuries ? (
                   <SortMenu
                     onChange={(token) =>
@@ -649,20 +638,7 @@ export function TreasuryList() {
           </section>
         )}
 
-        {wallet.address &&
-        !restoring &&
-        treasuriesQuery.isSuccess &&
-        !hasTreasuries &&
-        !membersLoading ? (
-          <p className="text-muted-foreground m-0 flex items-start justify-center gap-2 text-[13px] leading-normal">
-            <Info aria-hidden className="mt-0.5 shrink-0" size={16} />
-            Added as a signer or a guardian on someone else&apos;s treasury? It
-            appears here once its creator has saved you as a member and the
-            chain confirms it.
-          </p>
-        ) : null}
-
-        {wallet.address && !treasuriesQuery.isPending ? (
+        {wallet.address && !restoring && !treasuriesQuery.isPending ? (
           <MemberListingNote
             hasTreasuries={hasTreasuries}
             listing={members}
