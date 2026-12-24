@@ -23,6 +23,7 @@ import {
 } from '@/features/members/member-list'
 import {
   canForgetSigner,
+  canNameSigner,
   plannedSigners,
   signerRows,
   validateMemberDraft,
@@ -42,7 +43,7 @@ import {
   saveContact,
 } from '@/features/treasury/treasuryRegistryClient'
 import { useSessionFor } from '@/features/treasury/use-treasury-names'
-import { walletApprovalCountLabel } from '@/lib/display'
+import { shortAddress, walletApprovalCountLabel } from '@/lib/display'
 import { errorMessage } from '@/lib/errorMessage'
 import { explainSmartAccountError } from '@/lib/format'
 import { simulationSourceAddress } from '@/lib/simulationSource'
@@ -65,7 +66,8 @@ function describeSignerError(error: unknown): string {
 /**
  * Signers, as `Members.dc.html`: the addresses that can approve payments,
  * read from the treasury's rules. Anyone sees the list; the names are the
- * creator's, shown once signed in.
+ * creator's, shown once signed in, and the creator can name a signer that
+ * has none without a wallet approval.
  *
  * A signer write is authorized by the smart account itself, so any wallet
  * that signs on one of its rules can add or remove a signer, not only the
@@ -101,6 +103,8 @@ export function SignersCard({
 
   const [adding, setAdding] = useState(false)
   const [removing, setRemoving] = useState<DelegatedRow | null>(null)
+  // The address of the signer being named.
+  const [naming, setNaming] = useState<string | null>(null)
   const [working, setWorking] = useState(false)
   const busy = working || writes.staging || writes.submitting
 
@@ -160,6 +164,35 @@ export function SignersCard({
       }
       await deleteContact(smartAccountId, address, 'signer')
       await refreshNames()
+    } catch (error) {
+      toast.error(errorMessage(error))
+    } finally {
+      setWorking(false)
+    }
+  }
+
+  /**
+   * Saves a name for an address that is already a signer. It signs nothing:
+   * a fresh read decides, and an address on no rule gets no name, so the
+   * list never shows a signer the chain did not confirm.
+   */
+  async function continueName(value: { name: string; address: string }) {
+    setWorking(true)
+    try {
+      const fresh = await queryClient.fetchQuery({
+        queryKey: treasuryKeys.rules(source, contracts.smartAccount),
+        queryFn: () => loadContextRules(source, contracts),
+        staleTime: 0,
+      })
+      if (!canNameSigner(fresh, value.address)) {
+        toast.error(
+          'This address is not a signer of this treasury. Nothing was saved.'
+        )
+        return
+      }
+      await saveContact(smartAccountId, { ...value, role: 'signer' })
+      await refreshNames()
+      setNaming(null)
     } catch (error) {
       toast.error(errorMessage(error))
     } finally {
@@ -272,6 +305,21 @@ export function SignersCard({
                     </span>
                   )
                 }
+                steps={
+                  // Names are the creator's, so only a creator who sees
+                  // them can tell a signer has none.
+                  namesVisible && row.name === null ? (
+                    <Button
+                      aria-label={`Name ${shortAddress(row.address)}`}
+                      disabled={busy}
+                      onClick={() => setNaming(row.address)}
+                      size="sm"
+                      variant="outline"
+                    >
+                      Name
+                    </Button>
+                  ) : null
+                }
                 tag={row.you ? <YouTag /> : null}
               >
                 {rules.length > 1 ? (
@@ -350,6 +398,32 @@ export function SignersCard({
             <span>It is added to the rule “{targetRule.name}”.</span>
           </InfoNote>
         ) : null}
+      </AddMemberDialog>
+
+      <AddMemberDialog
+        address={naming ?? undefined}
+        busy={busy}
+        description="Enter a name for this signer, then save it."
+        onCancel={() => setNaming(null)}
+        onContinue={(value) => void continueName(value)}
+        open={naming !== null}
+        submitLabel="Save name"
+        title="Name a signer"
+        validate={(draft) =>
+          validateMemberDraft(draft, {
+            taken: contacts
+              .filter((contact) => contact.role === 'signer')
+              .map((contact) => contact.address),
+            takenMessage: 'This address already has a name.',
+          })
+        }
+      >
+        <InfoNote>
+          <span>
+            The address must already be a signer of this treasury. Saving its
+            name asks for no wallet approval.
+          </span>
+        </InfoNote>
       </AddMemberDialog>
 
       <RemoveMemberDialog

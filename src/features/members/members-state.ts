@@ -567,3 +567,15 @@ export function canForgetSigner(
 ): boolean {
   return !rules.some((rule) => rule.signerAddresses.includes(address))
 }
+
+/**
+ * Whether a name may be saved for an address without a write on chain: only
+ * when a fresh read of the rules finds it as a signer, on any rule. Otherwise
+ * the list would show a signer the chain never confirmed.
+ */
+export function canNameSigner(
+  rules: readonly ContextRule[],
+  address: string
+): boolean {
+  return rules.some((rule) => rule.signerAddresses.includes(address))
+}

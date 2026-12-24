@@ -8,6 +8,7 @@ import {
   canForgetGuardian,
   canForgetSigner,
   canNameGuardian,
+  canNameSigner,
   finishRemovalBlock,
   formatWhen,
   guardianPlanApprovals,
@@ -956,6 +957,22 @@ describe('naming a guardian', () => {
 
   it('names a guardian whose removal is scheduled: it is still a guardian', () => {
     expect(canNameGuardian({ activatesAt: 12, removalAt: 900 })).toBe(true)
+  })
+})
+
+describe('naming a signer', () => {
+  it('names an address only when a fresh read finds it on a rule', () => {
+    expect(canNameSigner([rule()], OWNER)).toBe(true)
+    expect(canNameSigner([rule()], G1)).toBe(false)
+  })
+
+  it('names a signer of any rule, not only the first', () => {
+    const second = rule({ id: 1, signerAddresses: [G2] })
+    expect(canNameSigner([rule(), second], G2)).toBe(true)
+  })
+
+  it('names nothing when the read found no rule', () => {
+    expect(canNameSigner([], OWNER)).toBe(false)
   })
 })
 
