@@ -4,7 +4,7 @@ allowBuilds:
   simple-git-hooks: false
   unrs-resolver: true
 minimumReleaseAgeExclude:
-  - sta-sdk@0.1.0 || 0.2.1
+  - sta-sdk@0.1.0 || 0.2.1 || 0.2.2
 # Stellar Wallets Kit 1.9.5 lists the SDK of every wallet module it ships as a
 # dependency, but its entry point never imports the Trezor, Ledger or
 # WalletConnect modules (they need constructor options, so neither `index.mjs`

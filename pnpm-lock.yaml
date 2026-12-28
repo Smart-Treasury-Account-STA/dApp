@@ -92,8 +92,8 @@ importers:
         specifier: ^2.0.8
         version: 2.0.8(@types/react@19.2.17)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
       sta-sdk:
-        specifier: 0.2.1
-        version: 0.2.1(@stellar/stellar-sdk@16.4.1(debug@4.4.3(supports-color@7.2.0))(supports-color@7.2.0))
+        specifier: 0.2.2
+        version: 0.2.2(@stellar/stellar-sdk@16.4.1(debug@4.4.3(supports-color@7.2.0))(supports-color@7.2.0))
       tailwind-merge:
         specifier: ^2.5.5
         version: 2.6.1
@@ -1350,6 +1350,7 @@ packages:
 
   '@stellar/freighter-api@5.0.0':
     resolution: {integrity: sha512-MydzLg+WpSzmws24uUs4mVME2LPN8xhUWkwyGEP0N1Hr519swC6I/W7K6cdVBzghBiVv7f/vvGFNT+0p1a33Vg==}
+    deprecated: '@stellar/freighter-api is deprecated. Use @stellar/varial-sdk for new features. Bug fixes continue for now.'
 
   '@stellar/js-xdr@3.1.2':
     resolution: {integrity: sha512-VVolPL5goVEIsvuGqDc5uiKxV03lzfWdvYg1KikvwheDmTBO68CKDji3bAZ/kppZrx5iTA8z3Ld5yuytcvhvOQ==}
@@ -3259,11 +3260,11 @@ packages:
     resolution: {integrity: sha512-UjgapumWlbMhkBgzT7Ykc5YXUT46F0iKu8SGXq0bcwP5dz/h0Plj6enJqjz1Zbq2l5WaqYnrVbwWOWMyF3F47g==}
     engines: {node: '>=0.10.0'}
 
-  sta-sdk@0.2.1:
-    resolution: {integrity: sha512-71Jm3ztByRNB1hLBZEEvmSTBYcx8BovLbUVBe22azv5rvxPMejtmh+od4LhJcYawuUdouqBdGlseRMdhtjJa/A==}
+  sta-sdk@0.2.2:
+    resolution: {integrity: sha512-6p207gzv30bigx6WMxV9oayRXui/uskx0+G1mqMWOyZAU+ZZwxBWty4DU6xmwSpY0/P4UhKVsb7UrSEAOy+SQw==}
     engines: {node: '>=20'}
     peerDependencies:
-      '@stellar/stellar-sdk': '>=16.0.0'
+      '@stellar/stellar-sdk': ^16.4.1
 
   stable-hash@0.0.5:
     resolution: {integrity: sha512-+L3ccpzibovGXFK+Ap/f8LOS0ahMrHTf3xu7mMLSpEGU0EO9ucaysSylKo9eRDFNhWve/y275iPmIZ4z39a9iA==}
@@ -6446,7 +6447,7 @@ snapshots:
 
   source-map@0.6.1: {}
 
-  sta-sdk@0.2.1(@stellar/stellar-sdk@16.4.1(debug@4.4.3(supports-color@7.2.0))(supports-color@7.2.0)):
+  sta-sdk@0.2.2(@stellar/stellar-sdk@16.4.1(debug@4.4.3(supports-color@7.2.0))(supports-color@7.2.0)):
     dependencies:
       '@stellar/stellar-sdk': 16.4.1(debug@4.4.3(supports-color@7.2.0))(supports-color@7.2.0)
 
